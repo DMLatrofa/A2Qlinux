@@ -78,7 +78,7 @@ open a status window (§12 "Shown version", §9.1).
 | `a2qlinux/setup_desktop.py` (`a2qlinux-setup`) | Linux, by hand; `refresh_entries` on every `a2qlinux` start | dependency, capture and tray checks with the commands that fix them (§14); first Questlog installation (§6.6); menu entry, icon (§12, "Name and icon"); keeps the menu entry (and an existing desktop shortcut) running this installation's `a2qlinux`, with the current name and icon |
 | `a2qlinux/diagnose.py` | Linux, `a2qlinux --diagnose [--report]` by hand | read-only diagnosis, and a problem report the user can file as a GitHub issue (§9.1) |
 | `a2qlinux/bin/wpcap.dll` (from `bridge/wpcap_bridge.c`) | prefix, in Questlog's NodeService process | libpcap stand-in; window-order guard |
-| `a2qlinux/bin/version.dll` (from `bridge/focus_hook.c`), copied beside `Questlog.exe` | prefix, in Questlog's processes; acts in its main process only | passes `version.dll`'s functions to Wine's; answers Questlog's `IsIconic` about the game's window with yes while a non-Wine window is active, so Questlog hides its overlays (§6.12); makes Questlog add its tray icon hidden, and hides or shows it for `questlog_ctl.exe` (§6.2) |
+| `a2qlinux/bin/version.dll` (from `bridge/focus_hook.c`), copied beside `Questlog.exe` | prefix, in Questlog's processes; acts in its main process, and for fonts in its page processes too | passes `version.dll`'s functions to Wine's; answers Questlog's `IsIconic` about the game's window with yes while a non-Wine window is active, so Questlog hides its overlays (§6.12); makes Questlog add its tray icon hidden, and hides or shows it for `questlog_ctl.exe` (§6.2); makes Wine refuse the variable-font interface it does not really support, so Questlog's text has its proper weight and width (§6.14) |
 | `a2qlinux/bin/questlog_ctl.exe` (from `bridge/questlog_ctl.c`) | prefix, started per command | hides/shows Questlog's tray icon, closes its window, ends its session |
 
 ## 3. Invariants
@@ -1855,6 +1855,60 @@ overlays go topmost and when to show the mouse cursor for them, so a fake
 answer there reaches the overlays. The fitting change is in Questlog:
 skip the hiding while the main window is topmost or above the game.
 
+### 6.14 Thin and narrow text: variable fonts
+
+**Symptom** (reported in pull request #8, December 2026). All of
+Questlog's text, in its window and its overlays, is thin and narrow;
+headings and numbers that are bold on Windows are not.
+
+**Cause.** Questlog's font, Encode Sans, is a variable font: one file holds
+every weight (100 to 900) and width (75 to 125 %), and its default is the
+thinnest and narrowest. Wine's `dwrite.dll` offers `IDWriteFontFace5`, the
+interface for such fonts, but the calls behind it are stubs: it draws the
+default whatever is asked for. Chromium asks a font face for that interface
+to learn whether Windows can handle variable fonts
+(`DWriteVersionSupportsVariations` in Blink). If the interface is refused,
+as on older Windows, Chromium draws them with its own code (Fontations). So
+Wine's answer keeps Chromium from doing it right by itself.
+
+Measured on 26 December 2026 with a plain Electron 44.11.3, without any of
+Questlog's code, and Questlog's font file: thin and narrow at every weight
+and width on proton-cachyos 11.0, GE-Proton11-6 and Valve's Proton 11.0 and
+10.0; right in Chromium for Linux. Wine's current source still has the stubs.
+
+**What A2Qlinux does.** `refuse_font_face5` in `bridge/focus_hook.c`
+(`version.dll`, §6.12) runs while `version.dll` is being loaded, in
+Questlog's main process and its page processes (`--type=renderer`). It
+finds the interface's id among `dwrite.dll`'s constants (`.rdata`) and
+changes it in that process's memory, so Chromium's question is answered
+with `E_NOINTERFACE`. `dwrite.dll` compares with, and asks itself by, the same
+constant, so its own use of the interface goes on working. No file is
+changed. Only Wine's own `dwrite.dll` is touched ("Wine builtin DLL" after
+its DOS header): Microsoft's, installed by hand, handles these fonts.
+
+**Why this shape.**
+
+- *Not in Questlog's files:* pull request #8 generated fixed-weight font
+  files and rewrote two of Questlog's stylesheets. That needs two more
+  Python packages and redoing after every Questlog update, and it loses the
+  widths Questlog asks for besides 100 % (80, 85 and 118 %).
+- *No check for a Wine that has learned it:* Chromium's own drawing is
+  right either way, so refusing the interface then costs nothing, while a
+  wrong guess would bring the thin text back.
+
+**Logs.** In `questlog.log`, once per start: `[a2qlinux] focus: variable
+fonts are drawn by Questlog's own Chromium, not by Wine`, or `variable fonts
+left to Wine, text may look thin and narrow: <reason>`. The line comes from
+the main process; what the page processes write does not reach the log, but
+they do the same to the same `dwrite.dll`.
+
+**Checked** in throwaway prefixes: `run_font_hook_test.py` (§9); the plain
+Electron above, right at every weight and width on the four Protons; and a
+copy of Questlog 0.1.65 on proton-cachyos 11.0, its setup page compared
+with and without. In daily use (26 December 2026, KDE Plasma) the text is
+bolder and nothing looked out of place at first sight; the pages and overlays
+were not gone through one by one for text that no longer fits.
+
 ## 7. Failure modes
 
 | Symptom | Cause | Where to look |
@@ -2017,6 +2071,7 @@ one** — §6.4.
 | folder handler (§6.10) | `tests/test_open_folders.py` (the setup step against a stand-in for `questlog_ctl.exe`; `registry_state` on `system.reg` text as Wine saves it; the value in Python equal to the one in `questlog_ctl.c`); the command itself in a throwaway prefix: `WINEPREFIX=<throwaway> wine questlog_ctl.exe folder-handler status` (then `set`, `remove`), and a test program making Chromium's call (`ShellExecuteExW`, verb `explore`, class `folder`, `SEE_MASK_IDLIST`) with a stand-in `xdg-open` first in `PATH` that records its argument |
 | process snapshot (§9.1) | `ProcessSnapshotTest` in `tests/test_diagnose.py` against a fake `/proc` tree (CPU time from the difference of the two readings, idle threads counted together, a process that ends between the readings); on a running Questlog, `python3 -c "from a2qlinux import diagnose; print('\n'.join(diagnose.questlog_snapshot()))"` |
 | focus hook (§6.12) | `tests/test_focus.py` (which windows are Wine's; only changes reported; `FocusFollower` passes the child's lines on and falls back to "in" with the reason logged once), `tests/test_pcap_bridge.py` (`focus`: state now and on change, token, a gone client dropped), `tests/test_launcher.py` (`install_focus_dll`; `version=n,b` only with our file); in a throwaway prefix, `WINEPREFIX=<throwaway> python3 bridge/tests/run_focus_hook_test.py <wine>`: `focus_hook_test.exe` with `version.dll` beside it starts a copy of itself that opens a window, and with a live `BridgeServer` switching in/out/in prints `other iconic no`, `yes`, `no` while its own window stays `no`, `PASS`; with `--no-dll`, `FAIL`; in the game prefix, `tools/foreground_probe.exe [seconds]` prints the foreground window, whether the game is topmost, and how many of Questlog's overlays are visible and topmost, on each change |
+| variable fonts (§6.14) | in a throwaway prefix, `WINEPREFIX=<throwaway> python3 bridge/tests/run_font_hook_test.py <wine>`: `font_hook_test.exe` asks a font face for `IDWriteFontFace5` as Chromium does; `PASS` when it is refused in the main and page processes only, and `dwrite.dll`'s other answers and own use of it still work; with `--no-dll`, `FAIL` |
 | does the session survive a quit (§5.1) | without the game: a Windows program that only waits, started the way Steam starts the game (`<runtime>/_v2-entry-point --verb=waitforexitandrun -- <Proton>/proton run <program>.exe` with `STEAM_COMPAT_DATA_PATH` set), plays the game; quit Questlog and check that the program, the `wineserver` and `explorer.exe /desktop` run on, and which unit holds them (`/proc/<pid>/cgroup`) |
 | a stuck process (§6.9) | `gdb -p <pid> -batch -ex bt` as root (`ptrace_scope` 1 allows a user to trace only their own children); A2Qlinux never does this itself |
 | Wine's view of windows and focus | run `WINEDEBUG=+event,+x11drv,+win a2qlinux-run`; the log grows about 40 KB/s, so only briefly |
@@ -2259,6 +2314,7 @@ delay-loaded tray function before an automatic update
 | `second-instance` shows the window | §6.3 | ``grep -oE 'on\(["`]second-instance["`],.{0,60}' main.cjs``: the handler is the window's `show` itself (`m.show`), or since 0.1.56 a function that calls it first, `(e,t)=>{h.show(),h.openLink(t)}`; `openLink` follows a `questlog://` link among the arguments, which the second start never passes. Since 0.1.54 the bundler writes strings in backticks |
 | overlay windows non-activatable (`focusable: false`) | §6.1 | `grep -c 'focusable:!1' main.cjs` |
 | `Questlog.exe` delay-loads `SHELL32.dll!Shell_NotifyIconW` | `hide_icon_on_add` in `version.dll` (§6.2) | `winedump -j delayimport Questlog.exe \| grep Shell_NotifyIconW`; not checked before an update, since without it the icon only shows for the few seconds until `hide-tray`, and Questlog's log says "Questlog.exe has no delay-loaded Shell_NotifyIconW" |
+| Chromium asks for `IDWriteFontFace5` before it leaves variable fonts to Windows, and has its own code for them otherwise | `refuse_font_face5` in `version.dll` (§6.14) | look at Questlog's headings: bold, not thin; in Chromium's source of that version, `dwrite_font_format_support.cc` and `web_font_typeface_factory.cc`; not checked before an update, since only the look of the text depends on it |
 | `resources/icon.png` in `app.asar`: a white Q on a dark tile | `a2qlinux_icon` (§12) | rerun `a2qlinux-setup` and look at `~/.local/share/icons/a2qlinux.png` |
 
 **Electron 44.11.3** (Questlog 0.1.58, 28 November 2026) was added after

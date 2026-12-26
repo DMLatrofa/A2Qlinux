@@ -3,6 +3,17 @@
 What changed for players, release by release. Technical details are in
 `docs/ARCHITECTURE.md`.
 
+## [Unreleased]
+
+### Added
+- The troubleshooting guide has two window rules for Hyprland: one stops
+  the game from looking blurry behind Questlog's overlays, the other keeps
+  the game in full screen when Questlog's window opens.
+
+### Fixed
+- Questlog's text has its proper weight and width, as on Windows: headings
+  and numbers are bold again instead of everything being thin and narrow.
+
 ## [0.11.0] — 2026-12-22
 
 ### Added

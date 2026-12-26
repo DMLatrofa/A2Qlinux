@@ -42,7 +42,14 @@
  * them, which answers a call from any process, this one included. The
  * request is a pair of named events per process, TRAY_EVENT with the
  * process id and "hide" or "show"; the answer is the event "done" or
- * "failed" (docs/ARCHITECTURE.md §6.2). */
+ * "failed" (docs/ARCHITECTURE.md §6.2).
+ *
+ * In the main process and in Questlog's page processes (--type=renderer) it
+ * also makes Wine's dwrite.dll stop offering IDWriteFontFace5, the interface
+ * for variable fonts: Wine has it but ignores the weight and width asked
+ * for, so all of Questlog's text came out thin and narrow. Without it
+ * Chromium draws such fonts with its own code, correctly
+ * (docs/ARCHITECTURE.md §6.14). */
 #include <winsock2.h>
 #include <windows.h>
 #include <shellapi.h>
@@ -333,6 +340,51 @@ static int hide_icon_on_add(void)
     return 0;
 }
 
+/* ---------------------------------------------------------------- variable fonts */
+
+/* {98eff3a5-b667-479a-b145-e2fa5b9fdc29}, as it lies in memory */
+static const BYTE font_face5_iid[16] = {0xa5, 0xf3, 0xef, 0x98, 0x67, 0xb6, 0x9a, 0x47,
+                                        0xb1, 0x45, 0xe2, 0xfa, 0x5b, 0x9f, 0xdc, 0x29};
+
+/* Make Wine's dwrite.dll answer E_NOINTERFACE when Chromium asks a font face for IDWriteFontFace5: change
+ * the interface's id in dwrite's constants, in this process's memory only. dwrite itself compares and asks
+ * with that same constant, so its own use of the interface goes on working. Chromium takes the refusal for
+ * a Windows without variable fonts and draws them itself (DWriteVersionSupportsVariations in Blink).
+ * Returns NULL when done, else why not. Runs while version.dll is being loaded, before Questlog's code. */
+static const char *refuse_font_face5(void)
+{
+    static const char builtin[] = "Wine builtin DLL";   /* after the DOS header of each of Wine's own DLLs */
+    BYTE *base = (BYTE *)LoadLibraryW(L"dwrite.dll");
+    IMAGE_NT_HEADERS *nt;
+    IMAGE_SECTION_HEADER *section;
+    int changed = 0;
+
+    if (!base)
+        return "dwrite.dll could not be loaded";
+    if (memcmp(base + sizeof(IMAGE_DOS_HEADER), builtin, sizeof builtin - 1))
+        return "dwrite.dll is not Wine's own";
+    nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew);
+    section = IMAGE_FIRST_SECTION(nt);
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++) {
+        BYTE *start = base + section[i].VirtualAddress;
+        if (memcmp(section[i].Name, ".rdata", 7))
+            continue;
+        for (DWORD at = 0; at + sizeof font_face5_iid <= section[i].Misc.VirtualSize; at += 4) {
+            DWORD old;
+            if (memcmp(start + at, font_face5_iid, sizeof font_face5_iid))
+                continue;
+            if (!VirtualProtect(start + at, sizeof font_face5_iid, PAGE_READWRITE, &old))
+                return "dwrite.dll's constants could not be made writable";
+            start[at] ^= 0xFF;
+            VirtualProtect(start + at, sizeof font_face5_iid, old, &old);
+            changed++;
+        }
+    }
+    return changed ? NULL : "IDWriteFontFace5 was not found in dwrite.dll";
+}
+
+/* ---------------------------------------------------------------- Questlog's tray icon, by request */
+
 static int set_own_tray_hidden(int hidden)
 {
     struct hosts h = {{0}, 0};
@@ -379,6 +431,7 @@ static DWORD WINAPI tray_thread(void *arg)
 
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
 {
+    int child;
     (void)reserved;
     if (reason != DLL_PROCESS_ATTACH)
         return TRUE;
@@ -387,8 +440,20 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
         focus_log("Wine's own version.dll could not be loaded; refusing to load in its place");
         return FALSE;                      /* without the real functions Questlog must not run on ours */
     }
-    if (GetEnvironmentVariableA("QUESTLOG_PROTON_BRIDGE", NULL, 0) == 0 || strstr(GetCommandLineA(), "--type="))
-        return TRUE;                       /* not A2Qlinux's Questlog, or not its main process */
+    if (GetEnvironmentVariableA("QUESTLOG_PROTON_BRIDGE", NULL, 0) == 0)
+        return TRUE;                       /* not A2Qlinux's Questlog */
+    child = strstr(GetCommandLineA(), "--type=") != NULL;
+    if (!child || strstr(GetCommandLineA(), "--type=renderer")) {
+        /* The pages draw in the renderers, whose output does not reach the log; the main process
+         * does the same with the same dwrite.dll, so its line tells how it went in them too. */
+        const char *why_not = refuse_font_face5();
+        if (why_not)
+            focus_log("variable fonts left to Wine, text may look thin and narrow: %s", why_not);
+        else if (!child)
+            focus_log("variable fonts are drawn by Questlog's own Chromium, not by Wine");
+    }
+    if (child)
+        return TRUE;                       /* the rest is for the main process */
     if (hide_icon_on_add())
         focus_log("Questlog's tray icon is added hidden; A2Qlinux's icon stands in for it");
     else
