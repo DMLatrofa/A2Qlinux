@@ -69,7 +69,7 @@ open a status window (§12 "Shown version", §9.1).
 | `a2qlinux/launcher.py` | Linux | launcher: capture, bridge, starting and quitting Questlog, tray |
 | `a2qlinux/pcap_bridge.py` | Linux, in the launcher | `BridgeServer`: lists the captured interfaces to the DLL and hands each interface's packets to the DLL connections that opened it; passes the focus state to `version.dll` (§6.12) |
 | `a2qlinux/focus.py` | Linux, in the launcher | `ActiveWindowWatch`: whether the desktop's active window is one of Wine's, from X11's `_NET_ACTIVE_WINDOW` (§6.12) |
-| `a2qlinux/desktop.py` | Linux | entry point of the menu entry and of `a2qlinux-steam`; opens the launcher in a terminal; one launcher at a time |
+| `a2qlinux/desktop.py` | Linux | starts one launcher from the menu, desktop icon or `a2qlinux-steam`, with a terminal by default |
 | `a2qlinux/tray.py` | Linux, child of the launcher; `--check` from `a2qlinux-setup` | our tray icon (PyQt6, drawn by the desktop's system tray) |
 | `a2qlinux/steam.py` (`a2qlinux-steam`) | Linux, as Steam's launch option | starts the launcher with the game, naming the Proton the game starts with; lets the game join a running Questlog |
 | `a2qlinux/proton.py` | Linux, in the launcher and `a2qlinux-setup` | `Wine`: runs Windows programs in the game's prefix on the game's Proton, inside the Steam Linux Runtime that Proton names, the way Steam runs them (§5.3) |
@@ -386,7 +386,7 @@ always starting Questlog first and letting the game join it:
 1. It starts `a2qlinux.desktop --for-game` (with any launcher options
    given before `%command%`: `--close-with-game`, `--no-auto-update`,
    which override the settings file, §13) through
-   `systemd-run --user`. Started that way, the launcher and its terminal get
+   `systemd-run --user`. This gives the launcher and any status window
    the desktop session's environment instead of Steam's (overlay
    `LD_PRELOAD`, container variables), and Steam does not count them as part
    of the game. If this fails, the game still starts, with a notification.
@@ -401,7 +401,9 @@ always starting Questlog first and letting the game join it:
    container keeps `--verb=waitforexitandrun`, which marks it as the game's
    main container. Each switch, and a Questlog that did not come up in time
    (the game then starts unchanged, and §5.2 takes over), is logged to
-   `proton-stream/steam_launch.log`.
+   `proton-stream/steam_launch.log`. If the launcher fails before it
+   creates that folder or the log is unwritable, the wrapper reports
+   the error on standard error if available and starts the game.
 
 Why Questlog first: whichever launch starts the session's `wineserver` keeps
 it, together with the session's services (`explorer.exe`, `services.exe`, …),
@@ -991,9 +993,19 @@ switched off (§6.6), and the session end would skip it anyway.
 ### 6.5 Signals between the menu entry and the launcher
 
 `a2qlinux/desktop.py` is what the menu entry, the desktop icon and
-`a2qlinux-steam` run. If no launcher holds the lock, it opens
-`a2qlinux/launcher.py` in a terminal window, the status window
-(`terminal_command`, §14). Otherwise it signals the PID read from the lock file
+`a2qlinux-steam` run. If no launcher holds the lock, it starts
+`python -m a2qlinux.launcher` in a status window by default
+(`terminal_command`, §14). With `show_terminal = false` (§13), it runs
+that command directly with `--no-status-window=<log directory>` for the
+launcher to report errors that occur before it opens its log. The desktop
+entry reads the settings at startup and uses the same folder for both
+the lock check and the early error log. The launcher loads its capture
+and focus modules inside the error handler's scope.
+If the lock is held and the file is empty or the PID cannot be verified,
+the desktop entry and launcher retry for up to two seconds (`LOCK_WAIT`). This gives a
+new launcher time to publish its PID or an early error writer time to
+clear a stale PID and release the lock (§9).
+If the lock is held, it signals the PID read from the lock file
 (`launcher_pid`), after checking that the process's command line is the
 launcher's, so a stale or reused PID is never signalled: it contains
 `a2qlinux.launcher` (`python -m a2qlinux.launcher`, as the menu entry starts
@@ -1627,10 +1639,8 @@ then, and the process lookup pointed at that prefix): `end-session` failed with 
 `wait_for_questlog_exit` stopped the process with SIGTERM after 20 s, and
 the function returned with nothing left running.
 
-**Not changed.** Closing the status window still ends the launcher.
-Keeping it alive instead would mean a launcher that runs on without its
-terminal, which nothing in it is built for; that is a separate change,
-not made here.
+With a status window open, closing it still ends the launcher. Go to §13
+for the setting that starts the launcher without a status window.
 
 ### 6.12 Overlays over Linux programs: following the desktop's active window
 
@@ -1939,7 +1949,7 @@ Experimental 11.0-100, Questlog 0.1.65).
 | click in the game activates Questlog | §6.1; guard not running | `questlog.log`, `[a2qlinux]` lines |
 | two Questlog tray icons, or `hide-tray: … not found` | `hide-tray` failed; up to 0.10.0 always on GE-Proton with KDE's tray, whose icons live in Questlog's own process (§6.2) | status window, `Questlog control:` lines: what Questlog's process answered, whether Wine's tray window exists, which icon ids the host window has (§6.2) |
 | "Aion 2's traffic can't be read" before logging in | §7.3, harmless | — |
-| "A2Qlinux is already running in another window" | second launcher refused (I1) | use the running one |
+| "A2Qlinux is already running. Use the A2Qlinux tray icon." | second launcher refused (I1) | open Questlog from the red Q in the tray |
 | "Questlog is already running in the game prefix without the capture bridge" | Questlog started outside A2Qlinux | quit it from its own tray icon |
 | Tracker Map overlay blank, and no fights in the meter ("Detecting character…"), after restarting Questlog mid-game | Questlog learns the character (`self`) and its zone only from the login (`Login_RS`) and map-enter (`PrepareEnterMap_NT`) packets; it flags the gap itself once positions or damage arrive for 5 s without a known character. The same on Windows | change zone, or log back in. Replaying earlier traffic from the launcher was rejected: without decoding it, only the whole stream since the connection began could be replayed, and Questlog would count old fights again and upload them again |
 | Questlog's main window black while the game is in front (thumbnails, or over the game); back at once on a click or Alt+Tab | Questlog hides its main window's contents while the game is the foreground window and covers it (§6.13) | none; not a fault |
@@ -2080,22 +2090,37 @@ one** — §6.4.
 | a stuck process (§6.9) | `gdb -p <pid> -batch -ex bt` as root (`ptrace_scope` 1 allows a user to trace only their own children); A2Qlinux never does this itself |
 | Wine's view of windows and focus | run `WINEDEBUG=+event,+x11drv,+win a2qlinux-run`; the log grows about 40 KB/s, so only briefly |
 
-Logs: the launcher's messages in its status window (the terminal), and the
-same lines with the time to the millisecond in `proton-stream/launcher.log`
-(`LogFile` in `a2qlinux/launcher.py`). The window closes by itself when the
-launcher ends normally, and before the file existed that took the only
-record of what the launcher had done; a quit that went wrong could then be
-read only from systemd's journal, which shows when Questlog's scopes
-(`questlog-<launcher PID>-<n>`) started and ended but not why. Each run
+The launcher shows status messages in its terminal when one is open.
+`LogFile` in `a2qlinux/launcher.py` writes the messages to
+`proton-stream/launcher.log` with the time to the millisecond in either mode.
+Without a terminal, the launcher still sends status lines and errors to
+standard output and standard error for the journal. `background_line`
+writes directly so a closed pipe cannot stop startup or change the exit
+code when Python flushes its buffers.
+The window closes when the launcher ends normally. Before the file existed,
+only systemd's journal showed when Questlog's scopes
+(`questlog-<launcher PID>-<n>`) started and ended. Each run
 starts with `A2Qlinux <version> (launcher PID <pid>).`, so a run in the
 file can be matched to those scopes. Lines logged before the lock is taken
 (settings problems, the version line) are held and written once it is; only
 the launcher holding the lock writes the file. When the file passes
 `LAUNCHER_LOG_LIMIT` (1 MB, some ten thousand lines, many days of play) it
 becomes `launcher.log.1`, replacing the one before, so at most 2 MB are kept.
-A file that cannot be written is said once in the window. Not recorded: a
-launcher ended by closing its window (SIGHUP ends Python without a word) and
-Python tracebacks, which only the window shows. Questlog's and Wine's
+The launcher reports a log file it cannot write once on its standard
+output. Closing the status window sends SIGHUP and ends Python before it
+logs the shutdown. Without a status window, invalid arguments and unexpected
+Python exceptions in the launcher or its threads trigger a desktop
+notification. The log includes the parser message or Python traceback.
+If the desktop entry cannot execute the launcher, it uses the same
+reporting path and returns exit code 1.
+The parser uses the configured folder until it reads an `--exe` option.
+Errors after that go to the log next to the selected installation.
+Before the session starts, `write_startup_error` checks for an installed
+`Questlog.exe` so the target for a fresh install stays empty. It takes the
+session lock, clears any old PID, writes the log and releases the lock
+before notifying. If the lock or log is unavailable, the notification
+omits the log path. A terminal launch prints the traceback in the terminal.
+Questlog's and Wine's
 output, including the guard's lines, is in `proton-stream/questlog.log`,
 begun anew on each launcher start (`start_questlog_log`), the previous
 run's kept as `questlog.log.1`, so that restarting A2Qlinux after a problem
@@ -2542,6 +2567,7 @@ not name.
 | Setting | Default | Replaces | Read by |
 |---|---|---|---|
 | `questlog_dir` | `~/Games/Questlog` | the `QUESTLOG_DIR` default; outside home, `/mnt`, `/opt`, `/srv`, `/run/media` and Steam's libraries Questlog cannot join a game started first (§5.3) | launcher (`--exe`), `a2qlinux.desktop` (lock file), `a2qlinux-steam`, `a2qlinux-setup` |
+| `show_terminal` | `true` | — | desktop entry (§6.5) and setup (§14) |
 | `interface` | `""` (every interface) | — | launcher (`--interface`, repeatable): a name or a list of names limiting `Captures` (§4.3) |
 | `after_game` | `"keep"` | — | launcher: §6.7 (`"keep"`) or `close_questlog` (`"close"`) |
 | `after_game_delay` | `15`, at least 10.5 | `GAME_EXIT_GRACE` | launcher, with `after_game = "close"` only |
@@ -2596,9 +2622,12 @@ alternative for the installed terminal; Debian policy requires it to take
 command only from version 47 (`kgx_filter_arguments` in its source; absent
 in 46.0). Debian 13 ships 48 and registers it as `x-terminal-emulator`,
 which is how it is reached there. Only Konsole has been run with
-A2Qlinux. Without any of them the menu entry
-does not start the launcher with no window; it says which to install
-(notification and stderr), and `a2qlinux-setup` lists it as missing.
+A2Qlinux. When `show_terminal` is enabled and no supported terminal is
+installed, the menu entry reports which to install (notification and
+stderr) and `a2qlinux-setup` lists the missing terminal. Set
+`show_terminal = false` to start the launcher without a terminal from the
+menu, desktop icon or Steam. `a2qlinux-run` always runs in the current
+terminal.
 
 **Tray icon.** `a2qlinux-setup` runs `a2qlinux.tray --check`: the real
 tray module, up to `QSystemTrayIcon.isSystemTrayAvailable()`, without

@@ -8,12 +8,12 @@ it is installed ([INSTALL.md](INSTALL.md)). Updates are in
 
 There are two ways, and you can use both.
 
-**From the menu or desktop icon.** "A2Qlinux" opens a small terminal
-window, A2Qlinux's status window, and then Questlog. This works with or
-without the game: without it, you can look through saved fights, the
-database and the map. When you start the game later, Questlog picks up the
-traffic by itself. Your character appears in Questlog after you log in or
-change zone.
+**From the menu or desktop icon.** By default "A2Qlinux" opens a small
+terminal window, A2Qlinux's status window, and then Questlog. It works
+with or without the game. You can look through saved fights, the database
+and the map between sessions. When you start the game later, Questlog
+picks up the traffic by itself. Your character appears in Questlog after
+you log in or change zone.
 
 **Together with the game, from Steam.** Once AION 2 has the Steam launch
 option (set it up as in
@@ -39,14 +39,24 @@ this: it recognises the game by looking for it among the programs running
 next to it, and under Proton it only sees the programs in its own
 environment.
 
-Keep the status window open while you use Questlog. It carries the traffic
-to Questlog, and it shows what A2Qlinux is doing. The line
-`Game traffic is flowing to Questlog.` means everything is connected. The
-window closes by itself when Questlog quits. If something fails, it stays
-open with the message until you press Enter. Everything it shows is also
-kept, with the time, in a file (`launcher.log`), so nothing is lost when it
-closes; [TROUBLESHOOTING.md](TROUBLESHOOTING.md#reporting-a-problem) says
-where it is and how to send it with a problem report.
+**To run without the status window**, set `show_terminal = false` in
+`~/.config/a2qlinux/config.toml`. If Questlog is running, choose **Quit
+Questlog** from the red Q in the tray. Wait for the status window to close
+or check that `a2qlinux --diagnose` says `A2Qlinux is not running`.
+Starting again while Questlog is still saving cancels the quit and keeps
+the old setting.
+
+The next start from the menu, desktop icon or Steam uses the new setting.
+Use the red Q as usual to open or quit Questlog.
+The launcher shows a notification for invalid launch options and unexpected
+Python errors. Run `a2qlinux-run` to see messages in your current terminal.
+
+A2Qlinux saves status messages in `launcher.log` with or without the status
+window. The line `Game traffic is flowing to Questlog.` means everything
+is connected. If you use the status window, keep it open while you use
+Questlog. It closes by itself when Questlog quits and stays open on an
+error until you press Enter. See [Reporting a problem](TROUBLESHOOTING.md#reporting-a-problem)
+for the log location.
 
 If you close the status window yourself, A2Qlinux stops, but Questlog
 stays open: it gets no more traffic, so it counts no fights, and the tray
@@ -66,8 +76,8 @@ seconds after the start and at most half a minute after it. The status
 window then says `Questlog hung at its start: … Ending it and starting it
 again.` The game is not touched, and Questlog loses nothing, because it
 has not read any game data yet. If the second start gets stuck too,
-A2Qlinux stops instead of trying for ever: a notification says so, and
-the status window stays open with the reason. Start "A2Qlinux" from the
+A2Qlinux stops trying and shows a notification. Look for the reason in
+`launcher.log` or the status window. Start "A2Qlinux" from the
 menu again; if it keeps happening, send a problem report
 ([TROUBLESHOOTING.md](TROUBLESHOOTING.md#reporting-a-problem)).
 
@@ -92,9 +102,6 @@ restarts.
 If you would rather have Questlog close for good after the game, set
 `after_game = "close"` in the settings file (next section).
 
-Tip: to see A2Qlinux's messages in the terminal you are in, instead of a new
-window, run `a2qlinux-run`.
-
 ## Settings
 
 A2Qlinux reads its settings from `~/.config/a2qlinux/config.toml`, a text
@@ -105,21 +112,21 @@ are read when A2Qlinux starts.
 | Setting | Default | What it does |
 |---|---|---|
 | `questlog_dir` | `"~/Games/Questlog"` | folder with Questlog; keep it inside your home folder, `/mnt`, `/opt`, `/srv`, `/run/media` or a Steam library, or Questlog cannot join a game that is already running ([INSTALL.md](INSTALL.md)) |
+| `show_terminal` | `true` | open a terminal for launcher messages when starting from the menu, desktop icon or Steam |
 | `interface` | `""` | network interfaces to listen on: a name such as `"eth0"`, or a list such as `["eth0", "wg0"]`; empty: all of them, and Questlog follows the game on whichever it uses |
 | `after_game` | `"keep"` | after the game: `"keep"` keeps Questlog open, `"close"` closes it |
 | `after_game_delay` | `15` | with `"close"`: seconds after the game before Questlog closes; at least 10.5, so that Questlog has saved |
 | `auto_update` | `true` | update Questlog automatically ([UPDATING.md](UPDATING.md)) |
 | `update_check_hours` | `6` | hours between checks for a new Questlog |
 
-A mistake in the file (an unknown name, a wrong value, a missing quote) does
-not stop A2Qlinux: that setting keeps its default, and the status window and
-a notification say which line is wrong.
+A2Qlinux uses the default for an invalid setting and shows a notification.
+Check `launcher.log` or the status window for the line to fix.
 
-The same can be set for a single start with an option, which wins over the
-file: `--close-with-game`, `--no-auto-update`, `--interface <name>` (once
-per interface). Put it
-after `a2qlinux` in the menu entry's command, or between `a2qlinux-steam` and
-`%command%` in Steam's launch option.
+For a single start, `--close-with-game` and `--no-auto-update` override
+the file. Put them after `a2qlinux` in the menu entry's command, or
+between `a2qlinux-steam` and `%command%` in Steam's launch option.
+The menu command also accepts `--interface <name>` once per interface.
+For Steam, choose interfaces in the settings file.
 
 ## A VPN or several network connections
 

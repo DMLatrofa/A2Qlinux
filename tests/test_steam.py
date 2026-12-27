@@ -1,4 +1,10 @@
+import io
+import os
+import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from a2qlinux import steam
 from a2qlinux.steam import switch_proton_verb
@@ -22,6 +28,31 @@ class SwitchProtonVerbTest(unittest.TestCase):
     def test_leaves_other_commands_alone(self):
         other = ["/usr/bin/game", "waitforexitandrun"]                 # not after .../proton
         self.assertEqual(switch_proton_verb(other), (other, False))
+
+
+class SteamStartTest(unittest.TestCase):
+    def test_unavailable_log_and_stderr_do_not_interrupt_the_steam_wrapper(self):
+        reader, writer = os.pipe()
+        os.close(reader)
+        with (os.fdopen(writer, "w") as stream, patch.object(sys, "stderr", stream),
+              patch.object(steam.config, "questlog_dir", side_effect=OSError("cannot read settings"))):
+            steam.record("Questlog not running")
+
+    def test_an_early_launcher_failure_leaves_the_game_command_and_install_target_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "Questlog"
+            with (patch.object(steam.config, "questlog_dir", return_value=target),
+                  patch.object(sys, "argv", ["a2qlinux-steam", "--no-auto-update", *STEAM_COMMAND]),
+                  patch.object(steam.subprocess, "run") as start,
+                  patch.object(steam, "wait_for_questlog", return_value=False),
+                  patch.object(steam.os, "execvp") as execute,
+                  patch.object(sys, "stderr", io.StringIO())):
+                start.return_value.returncode = 0
+                steam.main()
+            self.assertIn("--for-game", start.call_args.args[0])
+            self.assertIn("--no-auto-update", start.call_args.args[0])
+            execute.assert_called_once_with(STEAM_COMMAND[0], STEAM_COMMAND)
+            self.assertFalse(target.exists())
 
 
 class WaitForQuestlogTest(unittest.TestCase):

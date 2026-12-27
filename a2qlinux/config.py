@@ -10,12 +10,13 @@ Only behaviour a user may want to change is here. Values that follow from
 how Questlog or Wine work (how long Questlog needs to save, wait limits) are
 named constants in the code, documented in docs/ARCHITECTURE.md.
 
-Nothing wrong in the file is ignored silently: load() returns each problem
-(file, line, what is wrong) next to the settings, using the default for that
-setting; the launcher shows them in its window and as a notification.
+For each invalid setting, load() uses the default and returns a description
+of the problem with the file and line number. The launcher logs each problem
+and shows a notification.
 """
 
 from dataclasses import dataclass
+import math
 import os
 from pathlib import Path
 import re
@@ -39,6 +40,8 @@ class Setting:
 SETTINGS = {
     "questlog_dir": Setting("~/Games/Questlog", str,
                             "Folder with Questlog.exe (the QUESTLOG_DIR environment variable overrides it)."),
+    "show_terminal": Setting(True, bool, "Open a status window when starting from the menu or Steam. "
+                                         "Messages are also saved in proton-stream/launcher.log."),
     "interface": Setting("", (str, list),
                          'Network interfaces to capture on: a name, or a list such as ["eth0", "wg0"]; '
                          "empty: every one with an IPv4 address besides lo (Questlog follows the game's "
@@ -60,6 +63,7 @@ SETTINGS = {
 @dataclass(frozen=True)
 class Settings:
     questlog_dir: Path
+    show_terminal: bool
     interface: tuple
     after_game: str
     after_game_delay: float
@@ -87,7 +91,7 @@ def load(path=CONFIG_PATH):
     except (OSError, UnicodeDecodeError) as error:
         text, data = "", {}
         problems.append(f"{path}: cannot be read ({error}); using the defaults.")
-    except tomllib.TOMLDecodeError as error:
+    except (ValueError, RecursionError) as error:  # includes TOMLDecodeError and Python's integer digit limit
         text, data = "", {}
         problems.append(f"{path}: not valid TOML ({error}); using the defaults.")
     for name, value in data.items():
@@ -98,24 +102,42 @@ def load(path=CONFIG_PATH):
             continue
         wrong_type = not isinstance(value, spec.kind) or (spec.kind is not bool and isinstance(value, bool))
         if wrong_type:
-            problems.append(f"{where}: '{name}' must be {_kind_name(spec.kind)}, not {value!r}; "
+            problems.append(f"{where}: '{name}' must be {_kind_name(spec.kind)}, got {type(value).__name__}; "
                             f"using {spec.default!r}.")
             continue
         if isinstance(value, list) and not all(isinstance(item, str) and item for item in value):
-            problems.append(f"{where}: '{name}' must list interface names as quoted texts, not {value!r}; "
+            problems.append(f"{where}: '{name}' must list interface names as non-empty quoted texts; "
                             f"using {spec.default!r}.")
             continue
         if spec.choices and value not in spec.choices:
             problems.append(f"{where}: '{name}' must be one of {', '.join(map(repr, spec.choices))}, "
                             f"not {value!r}; using {spec.default!r}.")
             continue
+        if spec.kind == (int, float):
+            try:
+                value = float(value)
+            except OverflowError:
+                problems.append(f"{where}: '{name}' is too large; using {spec.default!r}.")
+                continue
+            if not math.isfinite(value):
+                problems.append(f"{where}: '{name}' must be finite; using {spec.default!r}.")
+                continue
         if spec.minimum is not None and value < spec.minimum:
             problems.append(f"{where}: '{name}' must be at least {spec.minimum:g}, not {value!r}; "
                             f"using {spec.default!r}.")
             continue
         values[name] = value
     env_dir = os.environ.get("QUESTLOG_DIR")
-    values["questlog_dir"] = Path(env_dir or values["questlog_dir"]).expanduser()
+    folder = env_dir or values["questlog_dir"]
+    try:
+        if "\0" in folder:
+            raise ValueError("the folder name contains a NUL character")
+        values["questlog_dir"] = Path(folder).expanduser()
+    except (RuntimeError, ValueError) as error:
+        where = "QUESTLOG_DIR" if env_dir else f"{path}, line {_line_of(text, 'questlog_dir') or '?'}"
+        default = SETTINGS["questlog_dir"].default
+        problems.append(f"{where}: cannot expand {folder!r} ({error}); using {default!r}.")
+        values["questlog_dir"] = Path(default).expanduser()
     interface = values["interface"]
     values["interface"] = tuple(interface) if isinstance(interface, list) else ((interface,) if interface else ())
     values["after_game_delay"] = float(values["after_game_delay"])

@@ -100,9 +100,11 @@ Notes:
   A2Qlinux needed protontricks; you can keep it or remove it.
 - **openSUSE** names pipx after the Python version: `python313-pipx` is for
   Python 3.13; pick the one matching `python3 --version`.
-- A2Qlinux's status window opens in a terminal: the first it finds of
-  Konsole, GNOME Terminal, Ptyxis, the Xfce and MATE terminals, Debian's
-  default terminal and `xterm`. Every desktop named above comes with one.
+- By default A2Qlinux opens its status window in the first terminal it
+  finds among Konsole, GNOME Terminal, Ptyxis, the Xfce and MATE terminals,
+  Debian's default terminal and `xterm`. Every desktop named above comes
+  with one. Set `show_terminal = false` to run without this dependency.
+  See [Settings](USING.md#settings).
 - The rest A2Qlinux needs (the tray icon library, among others) comes with
   A2Qlinux itself.
 
@@ -285,17 +287,17 @@ give the folders as `WINE_INCLUDE=<folder with windows/windows.h>` and
 
 ## Checking that it works
 
-1. Start **A2Qlinux** from your applications menu. A small
-   terminal window opens, A2Qlinux's status window, and then Questlog.
-   Keep the status window open while you use Questlog; it carries the game
-   traffic to Questlog.
+1. Start **A2Qlinux** from your applications menu. With the default
+   settings, the status window opens in a terminal and Questlog follows.
+   Keep the status window open while you use Questlog.
 2. Look at the system tray: one icon with a red Q, A2Qlinux's. Right-click it
    to see Open Questlog and Quit Questlog.
 3. Start AION 2 from Steam and log in to a character.
-4. The status window says `Game traffic is flowing to Questlog.` and
-   Questlog shows your character. Fight something: the damage meter fills.
+4. Look for `Game traffic is flowing to Questlog.` in the status window
+   or `launcher.log`. Questlog shows your character and the damage meter
+   fills when you fight.
 
-If something differs, the status window says what went wrong;
+Check the status window or `launcher.log` if something goes wrong.
 [TROUBLESHOOTING.md](TROUBLESHOOTING.md) lists the messages and what to do.
 
 ## Starting Questlog with the game from Steam (optional)
@@ -337,9 +339,14 @@ game's own start command, and Steam fills it in; leave it as it is.
 └─────────────────────────────────────────────────────────────────┘
 ```
 
-To check it, press **Play**. First A2Qlinux's status window and Questlog
-appear, then, a few seconds later, the game. If Questlog was already open,
-the game starts at once and Questlog stays as it was.
+To check it, press **Play**. Questlog opens first, with a status window
+if `show_terminal` is enabled. The game starts a few seconds later. If
+Questlog was already open, the game starts at once and Questlog stays
+as it was.
+
+If Questlog fails to start, Steam starts the game on its own after
+waiting up to a minute. Check the launcher notification or
+[the logs](TROUBLESHOOTING.md#reporting-a-problem).
 
 To stop starting Questlog with the game, empty the Launch Options field
 again. The menu entry keeps working either way.

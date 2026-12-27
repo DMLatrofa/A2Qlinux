@@ -23,8 +23,8 @@ import subprocess
 import sys
 import time
 
-from . import APP_NAME, ICON, proton
-from .desktop import LOCK
+from . import APP_NAME, ICON, config, proton
+from .desktop import background_line
 from .launcher import APPID, game_processes
 
 # Launcher options accepted in front of %command%.
@@ -43,8 +43,13 @@ def wait_for_questlog(timeout=QUESTLOG_UP_WAIT):
 
 
 def record(text):
-    with open(LOCK.parent / "steam_launch.log", "a") as log:
-        log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
+    # An early launcher failure can leave no log folder. Steam still needs to start the game.
+    try:
+        path = config.questlog_dir() / "proton-stream" / "steam_launch.log"
+        with path.open("a") as log:
+            log.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {text}\n")
+    except (OSError, ValueError, RuntimeError) as error:
+        background_line(sys.stderr, f"a2qlinux-steam: could not write steam_launch.log: {error}")
 
 
 def switch_proton_verb(command):
