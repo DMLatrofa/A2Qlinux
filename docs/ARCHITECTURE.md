@@ -1908,6 +1908,10 @@ copy of Questlog 0.1.65 on proton-cachyos 11.0, its setup page compared
 with and without. In daily use (26 December 2026, KDE Plasma) the text is
 bolder and nothing looked out of place at first sight; the pages and overlays
 were not gone through one by one for text that no longer fits.
+The player who reported it saw the thin text with the previous DLL and
+readable text with this one, in the main window and in the Damage Meter
+during a live group fight (27 December 2026, Omarchy 4.6.3, Proton
+Experimental 11.0-100, Questlog 0.1.65).
 
 ## 7. Failure modes
 
