@@ -739,8 +739,8 @@ def run_ctl_async(wine, command, log_path):
     threading.Thread(target=run_ctl, args=(wine, command, log_path), daemon=True).start()
 
 
-def hide_questlog_tray_icon(wine, log_path, timeout=60):
-    """Hide Questlog's own tray icon once Questlog runs (in a thread).
+def hide_questlog_tray_icon(wine, log_path, timeout=60, *, borderless=False):
+    """Hide Questlog's own tray icon and optionally remove its main window frame (in a thread).
 
     Not at the same moment as Questlog's launch: with no Wine session running
     yet, two launches starting together can bring up two
@@ -755,7 +755,7 @@ def hide_questlog_tray_icon(wine, log_path, timeout=60):
                 return
             time.sleep(0.5)
         time.sleep(2)
-        run_ctl(wine, "hide-tray", log_path)
+        run_ctl(wine, "hide-tray-borderless" if borderless else "hide-tray", log_path)
     threading.Thread(target=hide, daemon=True).start()
 
 
@@ -1560,7 +1560,7 @@ def main():
                 started = launch_questlog(executable, server, wine, log_path, hidden=hidden)
                 start_watch.started(hidden)
                 tray.start()
-                hide_questlog_tray_icon(wine, log_path)
+                hide_questlog_tray_icon(wine, log_path, borderless=settings.borderless_window)
                 return started
 
             def start_again():

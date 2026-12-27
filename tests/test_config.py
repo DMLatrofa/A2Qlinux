@@ -31,6 +31,16 @@ class LoadTest(unittest.TestCase):
         self.assertTrue(settings.auto_update)
         self.assertEqual(settings.questlog_dir, Path.home() / "Games" / "Questlog")
 
+    def test_borderless_window_requires_an_explicit_boolean_true(self):
+        self.assertIn("borderless_window = false", config.template().splitlines())
+        self.assertFalse(self.load("")[0].borderless_window)
+        settings, problems = self.load("borderless_window = true\n")
+        self.assertEqual(problems, [])
+        self.assertTrue(settings.borderless_window)
+        settings, problems = self.load('borderless_window = "true"\n')
+        self.assertIn("borderless_window", problems[0])
+        self.assertFalse(settings.borderless_window)
+
     def test_values_are_read(self):
         settings, problems = self.load('after_game = "close"\nafter_game_delay = 20\nauto_update = false\n'
                                        'questlog_dir = "/opt/ql"\ninterface = "eth0"\n')

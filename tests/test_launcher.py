@@ -84,6 +84,20 @@ class InstallFocusDllTest(unittest.TestCase):
         self.assertIn("bridge/build.sh", self.logged[-1])
 
 
+class HideTrayTest(unittest.TestCase):
+    def test_only_the_opt_in_asks_the_same_helper_to_remove_the_frame(self):
+        from unittest import mock
+        wine, path = object(), Path("questlog.log")
+        for options, command in [({}, "hide-tray"), ({"borderless": False}, "hide-tray"),
+                                 ({"borderless": True}, "hide-tray-borderless")]:
+            with self.subTest(options=options), mock.patch.object(q.threading, "Thread") as thread, \
+                    mock.patch.object(q, "game_processes", return_value={"questlog.exe": {123}}), \
+                    mock.patch.object(q.time, "sleep"), mock.patch.object(q, "run_ctl") as run:
+                q.hide_questlog_tray_icon(wine, path, **options)
+                thread.call_args.kwargs["target"]()
+                run.assert_called_once_with(wine, command, path)
+
+
 class QuitControlTest(unittest.TestCase):
     def setUp(self):
         self.control = q.QuitControl(save_wait=10.5)

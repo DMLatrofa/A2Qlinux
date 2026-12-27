@@ -2,6 +2,7 @@
  *
  * The launcher (a2qlinux/launcher.py) runs this in the game prefix, on the game's Proton (a2qlinux/proton.py):
  *   questlog_ctl.exe hide-tray     hide Questlog's own tray icon (only that one)
+ *   questlog_ctl.exe hide-tray-borderless   also remove the frame of its main window
  *   questlog_ctl.exe show-tray     show it again (when our icon is gone)
  *   questlog_ctl.exe close-window  close Questlog's main window (what follows is Questlog's closeAction setting)
  *   questlog_ctl.exe end-session   tell Questlog the Windows session is ending
@@ -58,6 +59,7 @@
 
 #define ICON_ID 3
 #define HIDE_TRAY_WAIT_MS 60000
+#define MAIN_WINDOW_WAIT_MS 10000
 #define TRAY_EVENT L"Local\\a2qlinux-tray-%lu-%s"   /* as in focus_hook.c */
 #define TRAY_ANSWER_MS 3000
 #define PROBE_ICON_IDS 16      /* ids tried on a failure, to say which icons the host window has */
@@ -165,7 +167,47 @@ static const char *asked_outcome(int asked)
          : "A2Qlinux's version.dll not loaded in it";
 }
 
-static int set_tray_hidden(int hidden)
+/* Electron draws its own title bar. The standard Wine frame can still show
+ * around it. The main window can start hidden or appear after the tray icon. */
+static void remove_window_frame(HWND host)
+{
+    struct search s;
+    DWORD owner = 0, pid = 0;
+    GetWindowThreadProcessId(host, &owner);
+    for (DWORD waited = 0; !find(&s, L"Chrome_WidgetWin_1", 1) && waited < MAIN_WINDOW_WAIT_MS; waited += 250)
+        Sleep(250);
+    if (s.count != 1) {
+        printf("borderless: expected one Questlog main window, found %d.\n", s.count);
+        return;
+    }
+
+    HWND w = s.found[0];
+    GetWindowThreadProcessId(w, &pid);
+    if (!pid || pid != owner) {
+        printf("borderless: the main window does not belong to the tray process.\n");
+        return;
+    }
+    LONG frame = WS_CAPTION | WS_THICKFRAME;
+    LONG style = GetWindowLongW(w, GWL_STYLE);
+    if ((style & frame) != frame) {
+        printf("borderless: no standard frame to remove.\n");
+        return;
+    }
+    if (!SetWindowLongW(w, GWL_STYLE, style & ~frame)) {
+        printf("borderless: could not change the window style (error %lu).\n", GetLastError());
+        return;
+    }
+    UINT flags = SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE;
+    if (!SetWindowPos(w, NULL, 0, 0, 0, 0, flags)) {
+        printf("borderless: could not refresh the window frame (error %lu).\n", GetLastError());
+        if (GetWindowLongW(w, GWL_STYLE) == (style & ~frame))
+            SetWindowLongW(w, GWL_STYLE, style);
+        return;
+    }
+    printf("borderless: removed the frame from Questlog's main window.\n");
+}
+
+static int set_tray_hidden(int hidden, int borderless)
 {
     int asked = -1;
     struct search s;
@@ -180,6 +222,8 @@ static int set_tray_hidden(int hidden)
             if (asked == 1) {
                 printf("%s: Questlog's tray icon (window %p, id %d) %s, by Questlog's own process.\n", command,
                        (void *)s.found[i], ICON_ID, hidden ? "hidden" : "shown again");
+                if (borderless)
+                    remove_window_frame(s.found[i]);
                 return 0;
             }
             memset(&data, 0, sizeof(data));
@@ -192,6 +236,8 @@ static int set_tray_hidden(int hidden)
             if (Shell_NotifyIconW(NIM_MODIFY, &data)) {
                 printf("%s: Questlog's tray icon (window %p, id %d) %s.\n", command, (void *)s.found[i], ICON_ID,
                        hidden ? "hidden" : "shown again");
+                if (borderless)
+                    remove_window_frame(s.found[i]);
                 return 0;
             }
         }
@@ -223,6 +269,8 @@ static int set_tray_hidden(int hidden)
             printf(" none of 1-%d", PROBE_ICON_IDS);
     }
     printf(").\n");
+    if (borderless)
+        printf("borderless: left the frame in place because the tray icon could not be hidden.\n");
     return 1;
 }
 
@@ -371,9 +419,11 @@ static int folder_handler(const WCHAR *action)
 static int run(int argc, WCHAR **argv)
 {
     if (argc == 2 && !wcscmp(argv[1], L"hide-tray"))
-        return set_tray_hidden(1);
+        return set_tray_hidden(1, 0);
+    if (argc == 2 && !wcscmp(argv[1], L"hide-tray-borderless"))
+        return set_tray_hidden(1, 1);
     if (argc == 2 && !wcscmp(argv[1], L"show-tray"))
-        return set_tray_hidden(0);
+        return set_tray_hidden(0, 0);
     if (argc == 2 && !wcscmp(argv[1], L"close-window"))
         return close_window();
     if (argc == 2 && !wcscmp(argv[1], L"end-session"))
@@ -381,7 +431,7 @@ static int run(int argc, WCHAR **argv)
     if (argc == 3 && !wcscmp(argv[1], L"folder-handler")
         && (!wcscmp(argv[2], L"status") || !wcscmp(argv[2], L"set") || !wcscmp(argv[2], L"remove")))
         return folder_handler(argv[2]);
-    printf("usage: questlog_ctl.exe hide-tray | show-tray | close-window | end-session"
+    printf("usage: questlog_ctl.exe hide-tray | hide-tray-borderless | show-tray | close-window | end-session"
            " | folder-handler status|set|remove\n");
     return 2;
 }

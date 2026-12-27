@@ -110,6 +110,7 @@ are read when A2Qlinux starts.
 | `after_game_delay` | `15` | with `"close"`: seconds after the game before Questlog closes; at least 10.5, so that Questlog has saved |
 | `auto_update` | `true` | update Questlog automatically ([UPDATING.md](UPDATING.md)) |
 | `update_check_hours` | `6` | hours between checks for a new Questlog |
+| `borderless_window` | `false` | remove the [white frame](#white-frame-around-questlog) around Questlog's main window |
 
 A mistake in the file (an unknown name, a wrong value, a missing quote) does
 not stop A2Qlinux: that setting keeps its default, and the status window and
@@ -191,6 +192,17 @@ Put the names you want in a list, for example
 `interface = ["eth0", "wg0"]`, using the names the command shows on your
 computer. If the game later runs through a
 connection you left out, the status window and a notification say so.
+
+## White frame around Questlog
+
+If you see white strips along the sides and bottom of Questlog, set
+`borderless_window = true` in `~/.config/a2qlinux/config.toml`. Choose
+**Quit Questlog** from the tray, wait for it to exit and start A2Qlinux
+again. The frame may show briefly at startup. Questlog keeps its own top
+bar and buttons. A thin margin may remain. Overlays stay as they are.
+
+Removing the frame can limit resizing. To restore the standard frame,
+set `borderless_window = false` and quit and start Questlog again.
 
 ## The tray icon
 

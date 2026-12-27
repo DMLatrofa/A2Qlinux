@@ -87,6 +87,8 @@ clang "${CF[@]}" -o tests/font_hook_test.exe tests/font_hook_test.c -nostdlib -L
     -lversion -ldwrite -Wl,--entry=main
 clang "${CF[@]}" -o tests/zorder_guard_test.exe tests/zorder_guard_test.c -nostdlib -L"$L" -lucrtbase -lkernel32 \
     -luser32 -lshell32 -Wl,--entry=start
+clang "${CF[@]}" -o tests/window_frame_test.exe tests/window_frame_test.c -nostdlib -L"$L" -lucrtbase -lkernel32 \
+    -luser32 -Wl,--entry=main
 clang "${CF[@]}" -o ../tools/tcp_owner_probe.exe ../tools/tcp_owner_probe.c -nostdlib -L"$L" -lucrtbase \
     -lkernel32 -liphlpapi -lws2_32 -Wl,--entry=main
 clang "${CF[@]}" -o ../tools/foreground_probe.exe ../tools/foreground_probe.c -nostdlib -L"$L" -lucrtbase \

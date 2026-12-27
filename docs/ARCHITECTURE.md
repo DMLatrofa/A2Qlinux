@@ -79,7 +79,7 @@ open a status window (§12 "Shown version", §9.1).
 | `a2qlinux/diagnose.py` | Linux, `a2qlinux --diagnose [--report]` by hand | read-only diagnosis, and a problem report the user can file as a GitHub issue (§9.1) |
 | `a2qlinux/bin/wpcap.dll` (from `bridge/wpcap_bridge.c`) | prefix, in Questlog's NodeService process | libpcap stand-in; window-order guard |
 | `a2qlinux/bin/version.dll` (from `bridge/focus_hook.c`), copied beside `Questlog.exe` | prefix, in Questlog's processes; acts in its main process, and for fonts in its page processes too | passes `version.dll`'s functions to Wine's; answers Questlog's `IsIconic` about the game's window with yes while a non-Wine window is active, so Questlog hides its overlays (§6.12); makes Questlog add its tray icon hidden, and hides or shows it for `questlog_ctl.exe` (§6.2); makes Wine refuse the variable-font interface it does not really support, so Questlog's text has its proper weight and width (§6.14) |
-| `a2qlinux/bin/questlog_ctl.exe` (from `bridge/questlog_ctl.c`) | prefix, started per command | hides/shows Questlog's tray icon, closes its window, ends its session |
+| `a2qlinux/bin/questlog_ctl.exe` (from `bridge/questlog_ctl.c`) | prefix, started per command | hides/shows Questlog's tray icon, optionally removes its main window frame (§6.15), closes its window, ends its session |
 
 ## 3. Invariants
 
@@ -726,7 +726,7 @@ reacts only once switched to (Alt+Tab, the taskbar).
 - *Which are left alone:* topmost windows and `WS_EX_NOACTIVATE` windows.
   Questlog's overlay windows have extended style `0x8080020` (non-activatable,
   layered, transparent to clicks) and are ordered by Questlog itself; the
-  main window has `0x100`.
+  main window has `0x100` with its standard frame and `0` without it (§6.15).
 - *Logging (I3):* each move is written to stderr, which ends up in
   `proton-stream/questlog.log`:
   `[a2qlinux] Questlog window … moved it below.` A failed move is
@@ -806,7 +806,8 @@ when Questlog adds it, gone when `hide-tray` runs a few seconds later, and
 on KDE, whose tray shows Wine's XEmbed icons through a proxy, the proxy's
 item was replaced once more on the way (22 December 2026).
 
-`questlog_ctl.exe hide-tray` still runs after every start, as a check and
+`questlog_ctl.exe hide-tray` (or `hide-tray-borderless`, §6.15)
+still runs after every start, as a check and
 for a Questlog without our DLL, and `show-tray` brings the icon back (I3):
 `Shell_NotifyIconW(NIM_MODIFY)` with or without `NIS_HIDDEN`, addressed by
 the icon's owner window (class `Electron_NotifyIconHostWindow`) and id 3
@@ -1913,6 +1914,28 @@ readable text with this one, in the main window and in the Damage Meter
 during a live group fight (27 December 2026, Omarchy 4.6.3, Proton
 Experimental 11.0-100, Questlog 0.1.65).
 
+### 6.15 White frame around Questlog
+
+Electron draws Questlog's title bar. Wine's standard frame can still leave
+white strips along the sides and bottom. With `borderless_window = true`
+(§13), the launcher uses `hide-tray-borderless` in the same call to
+`questlog_ctl.exe` that hides the tray icon (§6.2).
+
+Once that succeeds, `remove_window_frame` looks for exactly one main
+window, even if hidden. It must belong to the process that owns the icon,
+have class `Chrome_WidgetWin_1` and pass the same checks as `end-session`
+(§6.4). It must be unowned, activatable and titled `Questlog`. Topmost
+windows and tool windows are excluded.
+The window may appear after the icon, so the helper retries an empty
+search every 250 ms for up to 10 seconds. If hiding the icon failed or
+the window cannot be identified, the frame stays in place.
+
+When both `WS_CAPTION` and `WS_THICKFRAME` are present, the helper clears
+them and calls `SetWindowPos` with `SWP_FRAMECHANGED`, keeping the window's
+position, size, z-order and activation. Wine can then report a fixed
+window size. A thin margin may remain. The `borderless:` line in
+`launcher.log` reports the outcome separately from the tray result.
+
 ## 7. Failure modes
 
 | Symptom | Cause | Where to look |
@@ -2065,6 +2088,7 @@ one** — §6.4.
 | launcher, bridge, quit logic, updates, Steam verb switch | `python3 -m unittest` in the repository root (no built Windows parts needed; CI runs `bash bridge/build.sh` and the tests on every push, §12); the update tests build a fake installer with `7z` and run feed → download (`file://`) → checks → swap → rollback, and the first installation (`install_fresh`), offline |
 | DLL against a live bridge | `bridge/tests/bridge_client_test.exe [<local address>]` in a throwaway prefix, with a running `BridgeServer` (with `Captures`, for real traffic), `WINEDLLOVERRIDES=wpcap=n` and `QUESTLOG_PROTON_BRIDGE` from `environment_value()`; it opens the device with that address, as Questlog does, or the first one; report in `C:\bridge_client_test.txt` (devices, link type, packets, delay) |
 | window-order guard | copy `bridge/tests/zorder_guard_test.exe` and `a2qlinux/bin/wpcap.dll` to an empty folder, then `WINEPREFIX=<throwaway> xvfb-run -a wine zorder_guard_test.exe 'Z:\<folder>\wpcap.dll'`; prints the order before and after, `PASS`/`FAIL` |
+| main window frame (§6.15) | in an empty folder, copy `bridge/tests/window_frame_test.exe` as `Questlog.exe` alongside `a2qlinux/bin/questlog_ctl.exe`. Run `WINEPREFIX=<throwaway> xvfb-run -a wine Questlog.exe`. Checks the default, two possible main windows, a hidden window and an overlay. |
 | `questlog_ctl.exe` by hand | `python -c 'from a2qlinux import launcher as l, proton; w = proton.Wine(l.game_prefix(l.APPID), l.steam_roots()); w.choose(); l.run_ctl(w, "hide-tray", l.Path("/dev/null"))'` in A2Qlinux's environment (or `show-tray`, `close-window`, `end-session`); the shipped `run_ctl` on the game's Proton, as the launcher runs it |
 | `questlog_ctl.exe` without the game prefix | Questlog in a throwaway prefix: `wine Questlog.exe --no-sandbox --disable-gpu` under `xvfb-run`, then the commands through `wine` |
 | who owns the game connection | `tools/tcp_owner_probe.exe` in the prefix |
@@ -2547,6 +2571,7 @@ not name.
 | `after_game_delay` | `15`, at least 10.5 | `GAME_EXIT_GRACE` | launcher, with `after_game = "close"` only |
 | `auto_update` | `true` | — | launcher, §6.6 |
 | `update_check_hours` | `6`, at least 0.25 | `UPDATE_CHECK_EVERY` | launcher, §6.6 |
+| `borderless_window` | `false` | — | launcher and `questlog_ctl.exe`, §6.15 |
 
 **Precedence**, highest first: a command-line option (`--exe`,
 `--interface`, `--close-with-game`, `--no-auto-update`), the environment
