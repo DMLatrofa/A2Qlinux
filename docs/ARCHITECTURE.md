@@ -508,10 +508,16 @@ The session belongs to Questlog's launch, as with the launch option, so
 Steam is released after the game without restarting Questlog (§6.7). A quit
 in progress is called off, as the launch option does.
 
-Checked in a throwaway prefix on Proton CachyOS 11 with stand-ins, Notepad
-for the program already running and `cmd.exe` for the game (27 December
-2026): the game waited until the wait was ended, then started within a second
-on the same `wineserver`; Notepad ran on after it had ended.
+Checked with stand-ins in throwaway prefixes, each launch in its own Steam
+Linux Runtime 4 container as Steam and A2Qlinux start them, with the shipped
+`GameJoin` (27 December 2026). On Proton CachyOS 11.0 two programs ran in the
+prefix, on Proton Experimental 11.0-100 one. On both the game waited, started
+within a second of the wait being ended, on the same `wineserver`; the
+programs ran on during the game and after it, and the game's launch ended.
+On Experimental, a program started with Proton's `run` did not come up while
+another `run` launch, with its own `steam.exe`, held the session. The cause
+was not looked into. Questlog is started with `runinprefix` and has no
+`steam.exe`.
 
 This needs a running A2Qlinux. Another program alone in the prefix keeps the
 game waiting as it does without A2Qlinux.
@@ -2436,7 +2442,7 @@ processes was left at the first look, 0.1 s later.
    The in-game alert overlay works. The launcher could show these through
    the Linux desktop instead; not investigated.
 4. Joining a game started without the launch option (§5.2) was tried with
-   stand-ins on Proton CachyOS 11 only, not yet with the game; its fallback
+   stand-ins only (Proton CachyOS and Experimental), not yet with the game; its fallback
    has not been run with the game since its process match was corrected.
 5. Questlog's keyboard shortcuts while the game has focus have not been
    tested.
