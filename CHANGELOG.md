@@ -3,7 +3,7 @@
 What changed for players, release by release. Technical details are in
 `docs/ARCHITECTURE.md`.
 
-## [Unreleased]
+## [0.11.1] — 2026-12-27
 
 ### Added
 - The troubleshooting guide has two window rules for Hyprland: one stops
@@ -11,8 +11,9 @@ What changed for players, release by release. Technical details are in
   the game in full screen when Questlog's window opens.
 
 ### Fixed
-- Questlog's text has its proper weight and width, as on Windows: headings
-  and numbers are bold again instead of everything being thin and narrow.
+- Questlog's text, in its window and its overlays, has its proper weight and
+  width, as on Windows: headings and numbers are bold instead of everything
+  being thin and narrow.
 
 ## [0.11.0] — 2026-12-22
 
