@@ -1,7 +1,11 @@
+import io
+import os
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from a2qlinux import launcher as q
 
@@ -913,7 +917,236 @@ class LogFileTest(unittest.TestCase):
         logs.write("one")
         logs.write("two")
         self.assertEqual(len(self.said), 1)
-        self.assertIn("only in this window", self.said[0])
+        self.assertIn("will not be saved", self.said[0])
+
+
+class LauncherErrorTest(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        settings = root / "config.toml"
+        settings.write_text(f'show_terminal = false\nquestlog_dir = "{root}"\n')
+        self.enterContext(mock.patch.dict(os.environ))
+        os.environ.pop("QUESTLOG_DIR", None)
+        self.exe = root / "Questlog.exe"
+        self.exe.touch()
+        self.path = root / "proton-stream" / "launcher.log"
+        self.logs = q.LogFile()
+        self.addCleanup(self.close_log)
+        self.real_notify = q.notify
+        self.notification = self.enterContext(mock.patch.object(q, "notify"))
+        self.enterContext(mock.patch.object(q, "LOG_FILE", self.logs))
+        self.enterContext(mock.patch.object(q.config, "load", return_value=q.config.load(settings)))
+        self.enterContext(mock.patch.object(q.os, "geteuid", return_value=1000))
+        self.enterContext(mock.patch.object(q.signal, "signal"))
+        self.enterContext(mock.patch.object(q, "GAME_EXIT_GRACE", q.GAME_EXIT_GRACE))
+        self.enterContext(mock.patch.object(q, "UPDATE_CHECK_EVERY", q.UPDATE_CHECK_EVERY))
+        self.enterContext(mock.patch.object(q, "session_lock", side_effect=self.lock_session))
+        self.enterContext(mock.patch("sys.stdout", new_callable=io.StringIO))
+        self.enterContext(mock.patch("sys.stderr", new_callable=io.StringIO))
+
+    lock = staticmethod(q.session_lock)
+
+    def lock_session(self, directory, *, publish_pid=True):
+        fd = self.lock(directory, publish_pid=publish_pid)
+        if publish_pid:
+            self.addCleanup(os.close, fd)
+        return fd
+
+    def close_log(self):
+        if self.logs.file is not None:
+            self.logs.file.close()
+
+    def run_launcher(self, *args, status_window=False):
+        options = [] if status_window else [f"--no-status-window={self.path.parent}"]
+        with mock.patch("sys.argv", ["a2qlinux-run", *options, "--exe", str(self.exe), *args]):
+            return q.run()
+
+    def test_unexpected_error_is_logged_and_notified_without_a_status_window(self):
+        with mock.patch.object(q, "game_prefix", side_effect=ValueError("test launcher exception")):
+            with self.assertRaisesRegex(ValueError, "test launcher exception"):
+                self.run_launcher()
+        saved = self.path.read_text()
+        self.assertIn("Traceback (most recent call last):", saved)
+        self.assertIn("ValueError: test launcher exception", saved)
+        self.notification.assert_called_once()
+        self.assertIn(str(self.path), self.notification.call_args.args[0])
+
+    def test_direct_terminal_launch_keeps_its_normal_traceback(self):
+        with mock.patch.object(q, "game_prefix", side_effect=ValueError("test launcher exception")):
+            with self.assertRaisesRegex(ValueError, "test launcher exception"):
+                self.run_launcher(status_window=True)
+        self.assertNotIn("Unexpected Python exception", self.path.read_text())
+        self.notification.assert_not_called()
+
+    def broken_pipe(self):
+        reader, writer = os.pipe()
+        os.close(reader)
+        return self.enterContext(os.fdopen(writer, "w"))
+
+    def test_closed_stdout_pipe_cannot_stop_a_hidden_launch(self):
+        with (mock.patch("sys.stdout", self.broken_pipe()),
+              mock.patch.object(q, "game_prefix", side_effect=RuntimeError("test startup failure"))):
+            self.assertEqual(self.run_launcher(), 1)
+        saved = self.path.read_text()
+        self.assertIn("launcher PID", saved)
+        self.assertIn("RuntimeError: test startup failure", saved)
+        self.assertNotIn("BrokenPipeError", saved)
+        self.notification.assert_called_once()
+
+    def test_hidden_launch_keeps_status_lines_for_a_working_stdout(self):
+        with (tempfile.TemporaryFile(mode="w+") as stream,
+              mock.patch("sys.stdout", stream),
+              mock.patch.object(q, "game_prefix", side_effect=RuntimeError("test startup failure"))):
+            self.assertEqual(self.run_launcher(), 1)
+            stream.seek(0)
+            self.assertIn("launcher PID", stream.read())
+
+    def test_missing_launcher_dependency_is_reported_in_hidden_mode(self):
+        with mock.patch.dict(q.sys.modules, {"a2qlinux.focus": None}):
+            with self.assertRaises(ModuleNotFoundError):
+                self.run_launcher()
+        self.assertIn("ModuleNotFoundError", self.path.read_text())
+        self.notification.assert_called_once()
+        self.assertIn(str(self.path), self.notification.call_args.args[0])
+
+    def test_early_failure_logs_without_publishing_a_launcher_pid(self):
+        def verify_startup_lock_is_free(_message, **kwargs):
+            os.close(self.lock(self.path.parent, publish_pid=False))
+
+        self.notification.side_effect = verify_startup_lock_is_free
+        q.config.load.side_effect = ValueError("test settings exception")
+        with self.assertRaisesRegex(ValueError, "test settings exception"):
+            self.run_launcher()
+        self.assertIn("ValueError: test settings exception", self.path.read_text())
+        self.assertEqual(self.path.with_name(".lock").read_text(), "")
+        self.notification.assert_called_once()
+        self.assertIn(str(self.path), self.notification.call_args.args[0])
+
+    def test_early_failure_keeps_a_fresh_install_destination_empty(self):
+        for folder in (self.exe.parent / "missing", self.exe.parent / "empty"):
+            if folder.name == "empty":
+                folder.mkdir()
+            with self.subTest(folder=folder):
+                q.report_unexpected_exception(ValueError("early failure"), folder / "proton-stream")
+                self.assertFalse((folder / "proton-stream").exists())
+                self.assertNotIn("launcher.log", self.notification.call_args.args[0])
+        self.assertEqual(self.notification.call_count, 2)
+
+    def test_unusable_log_directory_still_allows_the_notification(self):
+        q.report_unexpected_exception(ValueError("early failure"), self.path.parent / "bad\0path")
+        self.notification.assert_called_once()
+        self.assertNotIn("launcher.log", self.notification.call_args.args[0])
+
+    def test_invalid_hidden_options_log_and_notify_the_parser_message(self):
+        with self.assertRaises(SystemExit) as ended:
+            self.run_launcher("--interface")
+        self.assertEqual(ended.exception.code, 2)
+        saved = self.path.read_text()
+        self.assertIn("--interface", saved)
+        self.assertNotIn("Traceback", saved)
+        self.notification.assert_called_once()
+        self.assertIn("--interface", self.notification.call_args.args[0])
+
+    def test_closed_stderr_preserves_the_parser_exit_code_and_notification(self):
+        with mock.patch("sys.stderr", self.broken_pipe()):
+            with self.assertRaises(SystemExit) as ended:
+                self.run_launcher("--interface")
+        self.assertEqual(ended.exception.code, 2)
+        self.notification.assert_called_once()
+        self.assertIn("--interface", self.path.read_text())
+
+    def test_closed_stderr_preserves_the_interrupt_exit_code(self):
+        with (mock.patch("sys.stderr", self.broken_pipe()),
+              mock.patch.object(q, "game_prefix", side_effect=KeyboardInterrupt)):
+            self.assertEqual(self.run_launcher(), 130)
+        self.notification.assert_not_called()
+        self.assertIn("Stopped with Ctrl+C", self.path.read_text())
+
+    def test_invalid_options_after_exe_use_that_installations_log(self):
+        other = self.exe.parent / "other" / "Questlog.exe"
+        other.parent.mkdir()
+        other.touch()
+        with self.assertRaises(SystemExit) as ended:
+            self.run_launcher("--exe", str(other), "--interface")
+        self.assertEqual(ended.exception.code, 2)
+        path = other.parent / "proton-stream" / "launcher.log"
+        self.assertIn("--interface", path.read_text())
+        self.assertIn(str(path), self.notification.call_args.args[0])
+        self.assertFalse(self.path.exists())
+
+    def test_visible_parser_errors_and_hidden_help_do_not_notify(self):
+        for option, visible, status in (("--interface", True, 2), ("--help", False, 0)):
+            with self.subTest(option=option), self.assertRaises(SystemExit) as ended:
+                self.run_launcher(option, status_window=visible)
+            self.assertEqual(ended.exception.code, status)
+        self.notification.assert_not_called()
+        self.assertFalse(self.path.exists())
+
+    def test_missing_executable_is_reported_once_and_does_not_create_state(self):
+        self.exe.unlink()
+        with self.assertRaises(SystemExit) as ended:
+            self.run_launcher()
+        self.assertEqual(ended.exception.code, 2)
+        self.notification.assert_called_once()
+        self.assertIn(str(self.exe), self.notification.call_args.args[0])
+        self.assertFalse(self.path.parent.exists())
+
+    def test_failed_notification_of_an_early_error_is_recorded(self):
+        self.notification.side_effect = self.real_notify
+        q.config.load.side_effect = ValueError("test settings exception")
+        with mock.patch.object(q.subprocess, "run", return_value=q.subprocess.CompletedProcess([], 1)):
+            with self.assertRaisesRegex(ValueError, "test settings exception"):
+                self.run_launcher()
+        saved = self.path.read_text()
+        self.assertIn("ValueError: test settings exception", saved)
+        self.assertIn("Could not send a desktop notification", saved)
+
+    def test_early_failure_keeps_an_active_launchers_log_intact(self):
+        self.lock_session(self.path.parent)
+        self.path.write_text("Active launcher\n")
+        q.config.load.side_effect = ValueError("test settings exception")
+        with self.assertRaisesRegex(ValueError, "test settings exception"):
+            self.run_launcher()
+        self.assertEqual(self.path.read_text(), "Active launcher\n")
+        self.notification.assert_called_once()
+        self.assertNotIn("launcher.log", self.notification.call_args.args[0])
+
+    def test_handled_error_in_background_mode_still_logs_its_traceback(self):
+        with mock.patch.object(q, "game_prefix", side_effect=RuntimeError("test startup failure")):
+            self.assertEqual(self.run_launcher(), 1)
+        saved = self.path.read_text()
+        self.assertIn("Traceback (most recent call last):", saved)
+        self.assertIn("RuntimeError: test startup failure", saved)
+        self.notification.assert_called_once()
+        self.assertIn(str(self.path), self.notification.call_args.args[0])
+
+    def test_missing_notification_program_does_not_mask_the_exception(self):
+        self.notification.side_effect = self.real_notify
+        with (mock.patch.object(q, "game_prefix", side_effect=ValueError("test launcher exception")),
+              mock.patch.object(q.subprocess, "run", side_effect=FileNotFoundError("notify-send"))):
+            with self.assertRaisesRegex(ValueError, "test launcher exception"):
+                self.run_launcher()
+        saved = self.path.read_text()
+        self.assertIn("ValueError: test launcher exception", saved)
+        self.assertIn("Could not send a desktop notification", saved)
+
+    def test_unexpected_thread_error_is_logged_and_notified(self):
+        def fail_in_thread():
+            raise ValueError("test worker exception")
+
+        def start_thread(*args):
+            worker = threading.Thread(target=fail_in_thread)
+            worker.start()
+            worker.join()
+            raise RuntimeError("stop before starting Questlog")
+
+        with (mock.patch.object(q, "game_prefix", side_effect=start_thread),
+              mock.patch.object(threading, "excepthook") as previous_hook):
+            self.assertEqual(self.run_launcher(), 1)
+            self.assertIs(threading.excepthook, previous_hook)
+            previous_hook.assert_called_once()
+        self.assertIn("ValueError: test worker exception", self.path.read_text())
+        self.assertTrue(any("unexpected Python error" in call.args[0] for call in self.notification.call_args_list))
 
 
 class OrphanedQuestlogTest(unittest.TestCase):

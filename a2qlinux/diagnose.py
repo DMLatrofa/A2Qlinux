@@ -508,11 +508,12 @@ def check_steam(results, appid, qdir):
         results.append((NOTE, f"Launch option last ran: {runs} unreadable: {error}"))
 
 
-def check_running(results, appid):
+def check_running(results, appid, qdir):
     from . import launcher
     from .desktop import launcher_pid, launcher_running
-    running = launcher_running()
-    pid = launcher_pid()
+    lock = qdir / "proton-stream" / ".lock"
+    running = launcher_running(lock)
+    pid = launcher_pid(lock)
     procs = launcher.game_processes(appid, ["questlog.exe", "aion2.exe"])
     questlog, game = procs["questlog.exe"], procs["aion2.exe"]
     results.append((OK, f"Now: A2Qlinux is running (launcher PID {pid})" if running else "Now: A2Qlinux is not running"))
@@ -579,7 +580,7 @@ def diagnose(appid=3393110):
         results.append((OK, f"Questlog: {installed_version(qdir) or 'version unreadable'} in {qdir}"))
     else:
         results.append((PROBLEM, f"Questlog: no Questlog.exe in {qdir}; run a2qlinux-setup"))
-    for check in (check_setup, lambda r: check_steam(r, appid, qdir), lambda r: check_running(r, appid), check_kde,
+    for check in (check_setup, lambda r: check_steam(r, appid, qdir), lambda r: check_running(r, appid, qdir), check_kde,
                   lambda r: check_open_folders(r, appid)):
         try:
             check(results)

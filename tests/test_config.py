@@ -46,6 +46,54 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(settings.interface, ("enp9s0", "proton0"))
         self.assertEqual(self.load('interface = ""\n')[0].interface, ())
 
+    def test_only_a_boolean_false_disables_the_terminal(self):
+        self.assertTrue(self.load("")[0].show_terminal)
+        settings, problems = self.load("show_terminal = false\n")
+        self.assertEqual(problems, [])
+        self.assertFalse(settings.show_terminal)
+        settings, problems = self.load('show_terminal = "false"\n')
+        self.assertIn("show_terminal", problems[0])
+        self.assertTrue(settings.show_terminal)
+
+    def test_an_oversized_delay_does_not_prevent_loading_the_terminal_setting(self):
+        settings, problems = self.load(f"show_terminal = false\nafter_game_delay = {10 ** 310}\n")
+        self.assertFalse(settings.show_terminal)
+        self.assertEqual(settings.after_game_delay, config.SETTINGS["after_game_delay"].default)
+        self.assertEqual(len(problems), 1)
+        self.assertIn("'after_game_delay' is too large", problems[0])
+
+    def test_an_unknown_home_directory_does_not_prevent_loading_the_terminal_setting(self):
+        settings, problems = self.load('show_terminal = false\nquestlog_dir = "~a2qlinux-test-no-such-user/Questlog"\n')
+        self.assertFalse(settings.show_terminal)
+        self.assertEqual(settings.questlog_dir, Path.home() / "Games" / "Questlog")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("line 2: cannot expand", problems[0])
+
+    def test_embedded_nul_in_a_folder_uses_the_default(self):
+        settings, problems = self.load('show_terminal = false\nquestlog_dir = "bad\\u0000path"\n')
+        self.assertFalse(settings.show_terminal)
+        self.assertEqual(settings.questlog_dir, Path.home() / "Games" / "Questlog")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("line 2", problems[0])
+
+    def test_an_integer_over_the_parser_limit_is_reported(self):
+        settings, problems = self.load("after_game_delay = " + "9" * 5000 + "\n")
+        self.assertEqual(settings.after_game_delay, 15.0)
+        self.assertEqual(len(problems), 1)
+
+    def test_invalid_integer_setting_does_not_break_error_formatting(self):
+        number = "0x" + "f" * 5000
+        for value in (number, f"[{number}]"):
+            settings, problems = self.load(f"show_terminal = false\ninterface = {value}\n")
+            self.assertFalse(settings.show_terminal)
+            self.assertEqual(len(problems), 1)
+            self.assertIn("interface", problems[0])
+
+    def test_nonfinite_delays_keep_their_defaults(self):
+        settings, problems = self.load("after_game_delay = nan\nupdate_check_hours = inf\n")
+        self.assertEqual((settings.after_game_delay, settings.update_check_hours), (15.0, 6.0))
+        self.assertEqual(len(problems), 2)
+
     def test_interface_list_of_non_names_is_reported(self):
         settings, problems = self.load('interface = ["enp9s0", 3]\n')
         self.assertEqual(len(problems), 1)

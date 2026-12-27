@@ -29,7 +29,7 @@ A2Qlinux, what causes them and what to do, followed by common questions.
 | `a2qlinux-setup` ends with "Note: Open Folder: …" | the entry could not be checked or added, for example because the game has never been started from Steam yet; the note says why | start the game once from Steam, then run `a2qlinux-setup` again; everything else is set up |
 | `a2qlinux-setup` ends with "Note: KDE overlays: …" | you had asked for the KDE overlays (or set them up earlier), and KDE refused the change or a KDE tool is missing; the note says which | everything else is set up; since Questlog 0.1.59 the KDE overlays are not needed, so `a2qlinux-setup --no-kde-overlays` is the simplest way out |
 | "Questlog hung at its start: … Ending it and starting it again." in the status window | Questlog got stuck while starting, a rare fault in Wine | nothing; A2Qlinux has already started it again (see "If Questlog gets stuck while starting" in [USING.md](USING.md#starting-questlog)) |
-| notification "Questlog hung at its start 2 times in a row", the status window stays open | the same fault twice in a row, so A2Qlinux stopped trying | press Enter in the status window, then start "A2Qlinux" from the menu again; if it keeps happening, report it (below) |
+| notification "Questlog hung at its start 2 times in a row" | the same fault twice in a row, so A2Qlinux stopped trying | press Enter if a status window is open, then start "A2Qlinux" from the menu again. If it keeps happening, report it (below) |
 | Questlog's overlays stay over a browser or another Linux program after you switch away from the game | A2Qlinux could not follow which window is in front, or Questlog started without its helper file | the status window, or `~/Games/Questlog/proton-stream/questlog.log`, has a line saying why (lines with `focus:`); report it with `a2qlinux --diagnose --report` |
 | the overlays disappear while you use a program on your other monitor | expected: overlays hide whenever a program other than the game is in front (see "Using Questlog while you play" in [USING.md](USING.md)) | nothing; they come back when you click into the game |
 | (Hyprland) the game looks blurry behind Questlog's overlays | Hyprland blurs the background even where the overlay is transparent | [turn off blur for floating Questlog windows](#hyprland-on-omarchy) |
@@ -41,8 +41,10 @@ A2Qlinux, what causes them and what to do, followed by common questions.
 | Questlog closes right after starting | its graphics process failed | send `~/Games/Questlog/proton-stream/questlog.log` with your report |
 | notification "Questlog X does not fit this A2Qlinux yet", or the tray menu line "Questlog X not installed: does not fit yet" | the new Questlog changed something A2Qlinux relies on | keep using the current version; hover over the menu line for the reason, and see [When the newest Questlog does not fit yet](UPDATING.md#when-the-newest-questlog-does-not-fit-yet) |
 | "Questlog update check failed" in the status window | no internet connection at that moment | nothing; it tries again later |
-| the menu entry does nothing visible | A2Qlinux is already running and was asked to show Questlog | look for the status window and Questlog's window |
-| notification "No terminal for the status window was found" | none of the terminals A2Qlinux knows is installed | install one of those the notification names, for example `xterm` |
+| the menu entry does nothing visible | A2Qlinux is already running and was asked to show Questlog | look for Questlog's window or open it from the red Q in the tray |
+| notification "No terminal for the status window was found" | `show_terminal` is enabled and no supported terminal is installed | install one of the terminals named in the notification, or set `show_terminal = false` in [Settings](USING.md#settings) |
+| notification about an unexpected Python error when the status window is disabled | the launcher encountered a Python exception | check the log named in the notification for the traceback. If no path is shown, start `a2qlinux-run` in a terminal to see the error |
+| notification "Could not start A2Qlinux" | the desktop entry could not start the launcher without a terminal | check the error in the notification and the traceback in `launcher.log` if a path is shown |
 | "AION 2's connection to its server uses …, which A2Qlinux does not capture on" | `interface` in the settings file leaves out the connection the game uses (a VPN, say) | add that connection to `interface`, or empty it so that every connection is used ("Settings" in [USING.md](USING.md)) |
 | the game freezes after the VPN was switched off, and the status window says "… which no network interface has any more" | the game's connection to its server was tied to the VPN's address, which is gone | wait for the game to reconnect, or go back to the login screen; switch the VPN off only between play sessions |
 | Questlog says "Npcap lists no adapter with this address" | a VPN was switched on or off a moment ago; or `interface` in the settings file leaves out the connection the game uses | wait a few seconds after switching a VPN; if it stays, look in the status window for "AION 2's connection to its server uses …" (the row above) |
@@ -112,7 +114,9 @@ hl.window_rule({
 Run `hyprctl reload && hyprctl configerrors`. Hyprland decides whether to
 float a window when it first opens. For the second rule, choose **Quit
 Questlog** from the tray and wait for A2Qlinux's status window to close
-before starting it again. During play this can take about 10 seconds.
+before starting it again. With `show_terminal = false`, check that
+`a2qlinux --diagnose` says `A2Qlinux is not running`. During play this
+can take about 10 seconds.
 Reopening too soon cancels the quit. To undo a rule, remove its block
 and repeat these steps.
 
@@ -161,18 +165,16 @@ If you prefer to report by hand:
 
 Say which A2Qlinux you have: it is the first, greyed-out line of the tray
 icon's menu, the first line of the status window (`A2Qlinux …`), or the
-output of `a2qlinux --version`. Add what the status window said around the
-moment it went wrong.
+output of `a2qlinux --version`.
 
-The status window closes by itself when A2Qlinux ends, but everything it
-showed is also kept, with the time, in `launcher.log` in the `proton-stream`
-folder inside Questlog's folder (by default
-`~/Games/Questlog/proton-stream/launcher.log`). Send that file, and say
-roughly at what time the problem happened. It holds only A2Qlinux's own
-messages: which network connections it listens on, with their local
-addresses (as in the status window), and when Questlog and the game started
-and ended. It stays small: once it reaches 1 MB it is moved to
-`launcher.log.1` and a new one starts.
+A2Qlinux writes its status messages with timestamps to `launcher.log` in
+Questlog's `proton-stream` folder, whether or not you open the status
+window. The default path is `~/Games/Questlog/proton-stream/launcher.log`.
+Send that file and say roughly when the problem happened. The file includes
+local network addresses and when Questlog and the game started and ended.
+Without a status window it also records unexpected Python tracebacks when
+the log is writable. When it reaches 1 MB, it moves to `launcher.log.1`
+and a new file starts.
 
 ## FAQ
 

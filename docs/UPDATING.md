@@ -19,8 +19,8 @@ What you will notice:
    download is complete and genuine, and checks that the new version still
    works with A2Qlinux. Then you get a desktop notification:
    - "Questlog X is ready. It is installed the next time Questlog starts."
-     Nothing else to do. While you play, this one appears only in the
-     status window, so no popup comes up over the game.
+     While you play, A2Qlinux records this in `launcher.log` and the
+     status window if enabled, to avoid a popup over the game.
    - "Questlog X does not fit this A2Qlinux yet …" with the reason. Your
      current version stays. This happens when Questlog changed something
      A2Qlinux relies on; A2Qlinux itself needs an update first. Once you
@@ -40,8 +40,8 @@ The previous version is kept next to the current one (for example
 `~/Games/Questlog-0.1.34`) until the next update replaces it. Your fights and
 settings are not in these folders, so an update does not touch them.
 
-Tip: the status window shows which version is running in its
-`Starting Questlog …` line.
+The `Starting Questlog …` line in `launcher.log` or the status window
+shows which version is running.
 
 ### When the newest Questlog does not fit yet
 
@@ -133,6 +133,8 @@ Windows driver and does not work there; A2Qlinux replaces it.
    you are not comfortable doing it, use the automatic update, which does
    this check for you.
 3. Quit Questlog from the tray icon and wait until the status window closes.
+   With `show_terminal = false`, run `a2qlinux --diagnose` and check that
+   both A2Qlinux and Questlog have stopped before moving the folder.
 4. Swap the folder, keeping the old one and A2Qlinux's working folder
    `proton-stream`:
    ```
@@ -140,8 +142,8 @@ Windows driver and does not work there; A2Qlinux replaces it.
    ```
    Replace the whole folder rather than copying over it. Some of Questlog's
    files have changing names, and the old ones would pile up.
-5. Start "A2Qlinux". The status window should say
-   `Starting Questlog <new version>.`, and the tray should show one icon.
+5. Start "A2Qlinux". Look for `Starting Questlog <new version>.` in
+   `launcher.log` or the status window. The tray should show one icon.
 6. If all is well, delete `~/Games/Questlog-old` and `/tmp/qlupd`. If not,
    swap the folders back.
 

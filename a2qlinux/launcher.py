@@ -25,6 +25,8 @@ file): SIGUSR1 = open Questlog's window, SIGUSR2 = keep Questlog running.
 
 import argparse
 import collections
+from contextlib import suppress
+import fcntl
 import os
 from pathlib import Path
 import re
@@ -37,11 +39,10 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 
-from . import APP_NAME, ICON, config, proton, shown_version
-from . import update as questlog_update
-from .focus import FocusFollower
-from .pcap_bridge import BridgeServer, read_records
+from . import APP_NAME, ICON, config, shown_version
+from .desktop import acquire_launcher_lock, background_line
 
 APPID = 3393110
 GAME_PORT = 13328
@@ -114,14 +115,18 @@ class LogFile:
             self.size += len(data)
         except OSError as error:
             self.broken = True
-            self.say(f"Cannot write {self.path} ({error}); this run's messages are only in this window.")
+            self.say(f"Cannot write {self.path} ({error}). This run's messages will not be saved.")
 
 
 LOG_FILE = LogFile()
 
 
+def background_status(message):
+    background_line(sys.stdout, f"[a2qlinux] {message}")
+
+
 def log(message):
-    print(f"[a2qlinux] {message}", flush=True)
+    LOG_FILE.say(message)
     LOG_FILE.write(message)
 
 
@@ -372,7 +377,6 @@ def system_dumpcap():
 
 
 def interface_address(name):
-    import fcntl
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         result = fcntl.ioctl(sock.fileno(), 0x8915, name.encode()[:15].ljust(256, b"\0"))
     return socket.inet_ntoa(result[20:24])
@@ -434,6 +438,7 @@ QUESTLOG_LINKTYPES = {1: "Ethernet", 0: "loopback", 108: "loopback", 12: "raw IP
 
 def pump_records(name, stream, server, status, capture, log=log):
     """Thread body: hand one interface's packets to the bridge; record how it ended."""
+    from .pcap_bridge import read_records
     try:
         for header, record in read_records(stream):
             if header is not None:
@@ -554,7 +559,7 @@ class Captures:
                          f"{name} is tried again every {CAPTURE_RETRY_EVERY} s, and at once when its "
                          "address changes; this is not reported again.")
                 self.notify(f"Capture on {name} stopped, so Questlog gets no game data from it. "
-                            "Details in the A2Qlinux window.")
+                            "See launcher.log for details.")
         for name in [n for n, (address, retry_at) in self.failed.items()
                      if address != up.get(n) or now >= retry_at]:
             del self.failed[name]
@@ -598,7 +603,7 @@ class Captures:
             self.log(f"AION 2's connection to its server uses {address}, which A2Qlinux does not capture on "
                      f"({why}), so Questlog gets no game data. Capturing on: "
                      f"{', '.join(f'{n} ({a})' for a, n in captured.items()) or 'nothing'}.")
-            self.notify(f"AION 2 uses {address}, which A2Qlinux does not capture on. Details in the A2Qlinux window.")
+            self.notify(f"AION 2 uses {address}, which A2Qlinux does not capture on. See launcher.log for details.")
         self.told_uncaptured = uncaptured
 
     def _stop(self, name):
@@ -613,24 +618,32 @@ class Captures:
 
 # ------------------------------------------------------------------- session
 
-def session_lock(directory):
+def session_lock(directory, *, publish_pid=True):
     """Hold a lock for as long as this launcher runs; refuse a second launcher.
 
     A second launcher would start a second bridge and a second Questlog launch
     that hands over to the running one, which stays on the first bridge. The lock is released by
     the kernel when this process ends, however it ends.
     """
-    import fcntl
-    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(directory / ".lock", os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    directory.mkdir(mode=0o700, parents=publish_pid, exist_ok=True)
+    lock = directory / ".lock"
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if publish_pid:
+            acquire_launcher_lock(fd, lock)
+        else:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # A diagnostic writer must not advertise a PID from a previous run.
+        os.ftruncate(fd, 0)
+        if publish_pid:
+            # The desktop entry signals this PID (SIGUSR1/SIGUSR2) instead of starting another launcher.
+            os.pwrite(fd, f"{os.getpid()}\n".encode(), 0)
     except BlockingIOError:
         os.close(fd)
-        raise RuntimeError("A2Qlinux is already running in another window; use that one.") from None
-    # The desktop entry signals this PID (SIGUSR1/SIGUSR2) instead of starting a second launcher.
-    os.ftruncate(fd, 0)
-    os.pwrite(fd, f"{os.getpid()}\n".encode(), 0)
+        raise RuntimeError("A2Qlinux is already running. Use the A2Qlinux tray icon.") from None
+    except OSError:
+        os.close(fd)
+        raise
     return fd
 
 
@@ -895,9 +908,58 @@ UPDATE_RATE_DURING_GAME = 1 << 20
 UPDATE_TRIAL = 60               # s: a just-updated Questlog that exits sooner is rolled back
 
 
-def notify(text):
+def notify(text, *, startup_directory=None):
     """Desktop notification, for what the user should know even with the terminal hidden."""
-    subprocess.run(["notify-send", f"--app-name={APP_NAME}", f"--icon={ICON}", APP_NAME, text], check=False)
+    try:
+        result = subprocess.run(["notify-send", f"--app-name={APP_NAME}", f"--icon={ICON}", APP_NAME, text],
+                                timeout=5)
+        result.check_returncode()
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        message = f"Could not send a desktop notification: {error}"
+        if startup_directory is None:
+            LOG_FILE.write(message)
+        else:
+            write_startup_error(startup_directory, message)
+
+
+def write_startup_error(directory, message):
+    """Write under the session lock, leaving a fresh install destination empty."""
+    if os.geteuid() == 0:
+        return None
+    try:
+        if not (directory.parent / "Questlog.exe").is_file():
+            return None
+        fd = session_lock(directory, publish_pid=False)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    logs = LogFile(say=background_status)
+    try:
+        logs.open(directory / "launcher.log")
+        logs.write(message)
+        return None if logs.broken else logs.path
+    finally:
+        if logs.file is not None:
+            with suppress(OSError):
+                logs.file.close()
+        os.close(fd)
+
+
+def report_failure(message, details, startup_directory=None):
+    if LOG_FILE.path is None and startup_directory is not None:
+        path = write_startup_error(startup_directory, details)
+    else:
+        LOG_FILE.write(details)
+        path = None if LOG_FILE.broken else LOG_FILE.path
+    if path is not None:
+        message += f" See {path} for details."
+    # Release the temporary lock before calling the desktop notification service.
+    notify(message, startup_directory=startup_directory if LOG_FILE.path is None else None)
+
+
+def report_unexpected_exception(error, startup_directory=None):
+    details = "".join(traceback.format_exception(error)).rstrip()
+    report_failure("A2Qlinux encountered an unexpected Python error.",
+                   f"Unexpected Python exception:\n{details}", startup_directory)
 
 
 def update_rate_limit():
@@ -923,6 +985,7 @@ def check_for_updates(questlog_dir, state_dir, checked=lambda: None):
     deferring it to a moment without the game meant that a player who starts
     Questlog with the game and closes it with the game was never checked for.
     """
+    from . import update as questlog_update
     time.sleep(60)
     while True:
         questlog_update.stage(questlog_dir, state_dir, log, notify, rate_limit=update_rate_limit,
@@ -999,6 +1062,7 @@ def require_session_sees(prefix, folders, find=session_wineserver, proc="/proc",
     which shows only some of the host's folders; Questlog cannot join it
     from one that container does not show (docs/ARCHITECTURE.md §5.3).
     """
+    from . import proton
     unseen = hidden_from_session(prefix, folders, find, proc)
     if unseen is None:
         log("Could not read what the running Wine session sees (/proc/<wineserver>/root); starting Questlog "
@@ -1464,14 +1528,33 @@ def launch_questlog(executable, server, wine, log_path, hidden=False, hold_sessi
     return QuestlogLaunch(subprocess.Popen(call, **output), exit_file)
 
 
-def main():
+def main(argv=None, *, status_window=True):
     global GAME_EXIT_GRACE, UPDATE_CHECK_EVERY
+    # Keep launch-only imports inside run()'s exception handler.
+    from . import proton, update as questlog_update
+    from .focus import FocusFollower
+    from .pcap_bridge import BridgeServer
+
     settings, config_problems = config.load()
     GAME_EXIT_GRACE = settings.after_game_delay
     UPDATE_CHECK_EVERY = settings.update_check_hours * 3600
     default_exe = settings.questlog_dir / "Questlog.exe"
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
-                                     epilog=f"Settings file: {config.CONFIG_PATH} (options here override it).")
+    # argparse fills this as it goes, so an earlier --exe also selects the log for a later error.
+    args = argparse.Namespace(exe=default_exe)
+
+    class LauncherParser(argparse.ArgumentParser):
+        def error(self, message):
+            if status_window:
+                return super().error(message)
+            directory = settings.questlog_dir / "proton-stream"
+            with suppress(OSError, RuntimeError, ValueError):
+                directory = args.exe.expanduser().resolve().parent / "proton-stream"
+            report_failure(message, f"Startup error: {message}", directory)
+            background_line(sys.stderr, f"{self.format_usage()}{self.prog}: error: {message}")
+            self.exit(2)
+
+    parser = LauncherParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                            epilog=f"Settings file: {config.CONFIG_PATH} (options here override it).")
     parser.add_argument("--exe", type=Path, default=default_exe, help=f"Questlog.exe (default {default_exe})")
     parser.add_argument("--interface", action="append", metavar="NAME",
                         help="capture only on this network interface (repeat for several; default: every "
@@ -1487,15 +1570,17 @@ def main():
                              "that Questlog runs on the same Proton (default: the one that last ran the game)")
     version = shown_version()
     parser.add_argument("--version", action="version", version=f"A2Qlinux {version}")
-    args = parser.parse_args()
+    parser.parse_args(argv, namespace=args)
     log(f"A2Qlinux {version} (launcher PID {os.getpid()}).")
     close_with_game = args.close_with_game or settings.after_game == "close"
     auto_update = settings.auto_update and not args.no_auto_update
     for problem in config_problems:
         log(f"Settings: {problem}")
     if config_problems:
+        details = ("Details in the A2Qlinux window." if status_window
+                   else "Check launcher.log for details once A2Qlinux starts.")
         notify(f"{len(config_problems)} problem(s) in {config.CONFIG_PATH}; defaults used for those settings. "
-               "Details in the A2Qlinux window.")
+               f"{details}")
     if os.geteuid() == 0:
         parser.error("Run as your normal user, without sudo.")
     executable = args.exe.expanduser().resolve()
@@ -1585,7 +1670,7 @@ def main():
                         tray.stop()
                         if questlog_update.rollback(executable.parent, state_dir, log):
                             notify(f"Questlog {version} did not start under Proton; went back to the previous "
-                                   "version. Details in the terminal window.")
+                                   "version. See launcher.log for details.")
                             questlog = start_questlog()
                             continue
                     break
@@ -1611,7 +1696,7 @@ def main():
                             log("The previous Questlog launcher did not end; continuing anyway.")
                         if verdict == "give-up":
                             notify(f"Questlog hung at its start {START_ATTEMPTS} times in a row and was ended. "
-                                   "Start A2Qlinux again from the menu; details in the A2Qlinux window.")
+                                   "Start A2Qlinux again from the menu. See launcher.log for details.")
                             return 1
                         questlog = start_questlog(hidden=start_watch.hidden)
                         told = False
@@ -1754,20 +1839,54 @@ def main():
             server.stop()
             focus_follower.stop()
     except (OSError, RuntimeError) as error:
-        print(f"a2qlinux: {error}", file=sys.stderr)
-        LOG_FILE.write(f"Ended with an error: {error}")
+        if status_window:
+            print(f"a2qlinux: {error}", file=sys.stderr)
+            LOG_FILE.write(f"Ended with an error: {error}")
+        else:
+            background_line(sys.stderr, f"a2qlinux: {error}")
+            details = "".join(traceback.format_exception(error)).rstrip()
+            report_failure(str(error), f"Ended with an error:\n{details}")
         return 1
 
 
 def run():
     """Entry point (python -m a2qlinux.launcher, a2qlinux-run)."""
+    argv = sys.argv[1:]
+    # desktop.start passes the configured log directory for errors before main opens the log.
+    startup_directory = None
+    if argv and argv[0].startswith("--no-status-window="):
+        startup_directory = Path(argv.pop(0).removeprefix("--no-status-window="))
+    status_window = startup_directory is None
+    previous_thread_hook = threading.excepthook
+    previous_output = LOG_FILE.say
+
+    def report_thread_error(args):
+        if isinstance(args.exc_value, Exception):
+            report_unexpected_exception(args.exc_value)
+        previous_thread_hook(args)
+
+    if not status_window:
+        LOG_FILE.say = background_status
+        threading.excepthook = report_thread_error
     try:
-        return main()
+        return main(argv, status_window=status_window)
     except KeyboardInterrupt:
         LOG_FILE.write("Stopped with Ctrl+C.")
-        print("\nStopped. Questlog keeps running without live traffic; quit it from its own tray icon, "
-              "which is shown again.", file=sys.stderr)
+        message = ("\nStopped. Questlog keeps running without live traffic; quit it from its own tray icon, "
+                   "which is shown again.")
+        if status_window:
+            print(message, file=sys.stderr)
+        else:
+            background_line(sys.stderr, message)
         return 130
+    except Exception as error:
+        if not status_window:
+            report_unexpected_exception(error, startup_directory)
+        raise
+    finally:
+        if not status_window:
+            threading.excepthook = previous_thread_hook
+            LOG_FILE.say = previous_output
 
 
 if __name__ == "__main__":
