@@ -78,6 +78,15 @@ def _line_of(text, key):
     return None
 
 
+def _shown(value):
+    """The wrong value as the user wrote it, for the message about it; shortened when long."""
+    try:
+        text = repr(value)
+    except (ValueError, RecursionError):      # an integer with thousands of digits, a deeply nested list
+        return f"this {type(value).__name__}"
+    return text if len(text) <= 60 else text[:57] + "..."
+
+
 def load(path=CONFIG_PATH):
     """(Settings, problems). A missing file is no problem: all defaults."""
     values = {name: spec.default for name, spec in SETTINGS.items()}
@@ -102,11 +111,11 @@ def load(path=CONFIG_PATH):
             continue
         wrong_type = not isinstance(value, spec.kind) or (spec.kind is not bool and isinstance(value, bool))
         if wrong_type:
-            problems.append(f"{where}: '{name}' must be {_kind_name(spec.kind)}, got {type(value).__name__}; "
+            problems.append(f"{where}: '{name}' must be {_kind_name(spec.kind)}, not {_shown(value)}; "
                             f"using {spec.default!r}.")
             continue
         if isinstance(value, list) and not all(isinstance(item, str) and item for item in value):
-            problems.append(f"{where}: '{name}' must list interface names as non-empty quoted texts; "
+            problems.append(f"{where}: '{name}' must list interface names as non-empty quoted texts, not {_shown(value)}; "
                             f"using {spec.default!r}.")
             continue
         if spec.choices and value not in spec.choices:

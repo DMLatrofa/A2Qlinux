@@ -489,6 +489,11 @@ its environment, while no `AION2.exe` runs yet. It then closes Questlog
 Questlog again on the same bridge. If Steam gives up (10 s with no pending
 launch), Questlog comes back without the game. Other programs in the
 prefix stay open and can keep Proton waiting until the player closes them.
+If one that was running when Questlog closed still runs `BLOCKER_WAIT` (10 s)
+later, a notification and the log name it (`other_programs`). Programs that
+appear later are not named: they belong to the game's own start. Nor are
+Windows programs from `system32`, where Wine's own services live, so
+a Notepad left open holds Steam without being named.
 
 Only Proton's process counts, in exactly that shape. An earlier version
 matched any process whose command line contained `waitforexitandrun`. Steam

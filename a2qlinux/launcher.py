@@ -347,12 +347,51 @@ def steam_launch_pending(appid):
     return any(args[2] == "waitforexitandrun" for _, args in game_proton_processes(appid))
 
 
+# The parts of a Wine session that end by themselves once its programs have: Windows' own services and
+# Proton's helper xalia. Questlog's and steam.exe are handled elsewhere.
+NOT_A_BLOCKER = {"steam.exe", "questlog.exe", "questlog-launcher.exe", "xalia.exe"}
+BLOCKER_WAIT = 10     # s a program may keep Steam waiting after Questlog has closed before the player is told
+
+
+def other_programs(appid):
+    """{pid: name} of the other Windows programs in the game's prefix, which Proton waits for before the game."""
+    found = {}
+    for pid, (_, _, argv0) in process_table().items():
+        path = argv0.replace("\\", "/").lower()
+        name = exe_name(argv0)
+        if not is_windows_program(argv0) or name in NOT_A_BLOCKER or path[1:].startswith(":/windows/system32/"):
+            continue
+        env = dict(item.split("=", 1) for item in _read(f"/proc/{pid}/environ").split("\0") if "=" in item)
+        if any(env.get(key) == str(appid) for key in ("SteamAppId", "STEAM_APPID", "SteamGameId")) \
+                or Path(env.get("STEAM_COMPAT_DATA_PATH", "/")).name == str(appid) \
+                or Path(env.get("WINEPREFIX", "/")).parent.name == str(appid):   # started with plain Wine
+            found[pid] = argv0.replace("\\", "/").rsplit("/", 1)[-1]
+    return found
+
+
 def wait_for_game_or_cancel(appid):
-    """After yielding to Steam: wait for the game, or for Steam to give up."""
+    """After yielding to Steam: wait for the game, or for Steam to give up.
+
+    A2Qlinux closes only Questlog (I2), so another program in the prefix can
+    keep Steam waiting; after BLOCKER_WAIT the player is told which. Only
+    programs already running now count: those that appear later belong to
+    the game's own start.
+    """
     quiet_since = None
+    blockers = other_programs(appid)
+    tell_at = time.monotonic() + BLOCKER_WAIT if blockers else None
     while not game_processes(appid, ["aion2.exe"])["aion2.exe"]:
         if steam_launch_pending(appid):
             quiet_since = None
+            if tell_at is not None and time.monotonic() >= tell_at:
+                tell_at = None
+                now = other_programs(appid)
+                names = sorted({name for pid, name in blockers.items() if now.get(pid) == name})
+                if names:
+                    message = (f"Steam cannot start AION 2 until this is closed: {', '.join(names)}. "
+                               "Save your work there and close it.")
+                    log(message)
+                    notify(message)
         elif quiet_since is None:
             quiet_since = time.monotonic()
         elif time.monotonic() - quiet_since >= 10:

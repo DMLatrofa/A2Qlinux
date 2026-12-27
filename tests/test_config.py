@@ -137,6 +137,14 @@ class LoadTest(unittest.TestCase):
         self.assertEqual(settings.questlog_dir, Path("/games/Questlog"))
         self.assertEqual(settings.after_game, "keep")
 
+    def test_a_wrong_type_is_shown_as_the_user_wrote_it(self):
+        self.assertIn("must be true or false, not 'no'", self.load('show_terminal = "no"\n')[1][0])
+        self.assertIn("must be a number, not 'six'", self.load('update_check_hours = "six"\n')[1][0])
+        self.assertIn("not ['eth0', 5]", self.load('interface = ["eth0", 5]\n')[1][0])
+        long = self.load(f'show_terminal = "{"x" * 500}"\n')[1][0]
+        self.assertIn("xxx...", long)
+        self.assertNotIn("x" * 60, long)
+
 
 class SetQuestlogDirTest(unittest.TestCase):
     """a2qlinux-setup --questlog-dir writes the folder into the settings file, new or existing."""

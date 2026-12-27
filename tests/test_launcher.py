@@ -1239,6 +1239,75 @@ class CloseQuestlogTest(unittest.TestCase):
         self.stop_group.assert_not_called()
 
 
+class SteamKeptWaitingTest(unittest.TestCase):
+    """Another program in the prefix holds up the game's start: the player is told which one."""
+
+    GAME = "SteamAppId=3393110\0"
+    TABLE = {
+        11: (r"Z:\home\me\NotMeter\NotMeter.exe", GAME),
+        12: (r"C:\windows\system32\services.exe", GAME),
+        13: (r"Z:\home\me\Questlog\Questlog.exe", GAME),
+        14: (r"Z:\home\me\Other.exe", "SteamAppId=42\0STEAM_COMPAT_DATA_PATH=/s/compatdata/42\0"),
+        15: (r"C:\Tools\Plain.exe", "WINEPREFIX=/s/compatdata/3393110/pfx\0"),
+        16: ("/usr/bin/python3", GAME),
+    }
+
+    def setUp(self):
+        from unittest import mock
+        self.now, self.table, self.told = 0.0, dict(self.TABLE), []
+        self.events = {}            # time -> what happens then
+        clock = self.enterContext(mock.patch.object(q, "time"))
+        clock.monotonic.side_effect = lambda: self.now
+        clock.sleep.side_effect = self.sleep
+        self.pending = True
+        for name, value in {
+                "process_table": lambda: {pid: (1, "", argv0) for pid, (argv0, _) in self.table.items()},
+                "_read": lambda path, *_: self.table[int(path.split("/")[2])][1],
+                "steam_launch_pending": lambda appid: self.pending,
+                "game_processes": lambda appid, names: {"aion2.exe": set()},
+                "notify": self.told.append, "log": lambda text: None}.items():
+            self.enterContext(mock.patch.object(q, name, value))
+
+    def sleep(self, seconds):
+        self.now += seconds
+        for at in [at for at in self.events if at <= self.now]:
+            self.events.pop(at)()
+
+    def wait(self, give_up=60):
+        self.events[give_up] = lambda: setattr(self, "pending", False)
+        q.wait_for_game_or_cancel(q.APPID)
+
+    def test_only_other_programs_of_the_prefix_count(self):
+        self.assertEqual(q.other_programs(q.APPID), {11: "NotMeter.exe", 15: "Plain.exe"})
+
+    def test_the_player_is_told_once_which_programs(self):
+        self.wait()
+        self.assertEqual(len(self.told), 1)
+        self.assertIn("NotMeter.exe, Plain.exe", self.told[0])
+
+    def test_a_program_that_closes_in_time_is_not_named(self):
+        self.events[5] = lambda: (self.table.pop(11), self.table.pop(15))
+        self.wait()
+        self.assertEqual(self.told, [])
+
+    def test_programs_of_the_games_own_start_are_not_named(self):
+        started = self.table.pop(11), self.table.pop(15)
+        self.events[3] = lambda: self.table.update({21: started[0], 22: started[1]})
+        self.wait()
+        self.assertEqual(self.told, [])
+
+    def test_a_later_program_is_not_named_beside_one_that_holds_steam_up(self):
+        later = self.table.pop(15)
+        self.events[3] = lambda: self.table.update({22: later})
+        self.wait()
+        self.assertEqual(len(self.told), 1)
+        self.assertNotIn("Plain.exe", self.told[0])
+
+    def test_nothing_is_said_once_steam_has_given_up(self):
+        self.wait(give_up=5)
+        self.assertEqual(self.told, [])
+
+
 class OrphanedQuestlogTest(unittest.TestCase):
     """A Questlog left by a launcher that ended (status window closed) is ended and started again."""
 
