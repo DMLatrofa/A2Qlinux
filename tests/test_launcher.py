@@ -916,6 +916,96 @@ class LogFileTest(unittest.TestCase):
         self.assertIn("only in this window", self.said[0])
 
 
+class CloseQuestlogTest(unittest.TestCase):
+    """Steam may need Questlog to leave a session that other programs still use."""
+
+    def setUp(self):
+        from unittest import mock
+        from a2qlinux import proton
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.log_path = self.root / "questlog.log"
+        self.wine = proton.Wine(self.root / "pfx", [])
+        self.wine.folder = self.root / "Proton"
+        self.logged = []
+        self.enterContext(mock.patch.object(q, "log", self.logged.append))
+        self.processes = self.enterContext(mock.patch.object(q, "game_processes"))
+        self.stop = self.enterContext(mock.patch.object(q.os, "kill"))
+        self.stop_group = self.enterContext(mock.patch.object(q.os, "killpg"))
+        self.start = self.enterContext(mock.patch.object(q.subprocess, "Popen"))
+        self.helper = self.start.return_value.__enter__.return_value
+        self.helper.pid = 103
+        self.helper.returncode = 0
+
+    def test_only_questlogs_main_window_gets_the_session_end(self):
+        self.helper.communicate.return_value = b"end-session: sent\n", None
+        self.processes.return_value = {"questlog.exe": set()}
+        q.close_questlog(self.wine, self.log_path, "Steam is waiting to start AION 2")
+        self.start.assert_called_once()
+        self.assertEqual(self.start.call_args.args[0],
+                         [str(self.wine.folder / "proton"), "runinprefix", str(q.CTL), "end-session"])
+        self.processes.assert_called_once_with(q.APPID, ["questlog.exe"])
+        self.stop.assert_not_called()
+        self.stop_group.assert_not_called()
+
+    def test_control_and_exit_share_one_deadline_for_automatic_closes(self):
+        from unittest import mock
+        for duration in (7.2, 150):
+            with self.subTest(duration=duration), mock.patch.object(q, "time") as clock:
+                now = 0.0
+
+                def advance(seconds):
+                    nonlocal now
+                    now += seconds
+
+                def control(*, timeout):
+                    advance(min(duration, timeout))
+                    if duration > timeout:
+                        raise q.subprocess.TimeoutExpired("questlog_ctl.exe", timeout)
+                    return b"end-session: sent\n", None
+
+                clock.monotonic.side_effect = lambda: now
+                clock.sleep.side_effect = advance
+                self.helper.communicate.side_effect = control
+                self.processes.return_value = {"questlog.exe": {101}, "other.exe": {102}}
+                self.stop.reset_mock()
+                self.stop_group.reset_mock()
+                q.close_questlog(self.wine, self.log_path, "AION 2 has been closed for 15 s")
+                self.assertAlmostEqual(now, 20)
+                self.stop.assert_called_once_with(101, q.signal.SIGTERM)
+                self.assertIn("SIGTERM", self.logged[-1])
+                if duration > 20:
+                    self.assertTrue(self.start.call_args.kwargs["start_new_session"])
+                    self.stop_group.assert_called_once_with(103, q.signal.SIGKILL)
+                else:
+                    self.stop_group.assert_not_called()
+
+    def test_questlog_gone_at_the_deadline_needs_no_stop(self):
+        from unittest import mock
+        self.helper.communicate.side_effect = q.subprocess.TimeoutExpired("questlog_ctl.exe", 20)
+        self.processes.return_value = {"questlog.exe": set()}
+        with mock.patch.object(q.time, "monotonic", side_effect=[0, 20]):
+            q.close_questlog(self.wine, self.log_path, "Steam is waiting to start AION 2")
+        self.assertIn("Questlog closed.", self.logged)
+        self.stop.assert_not_called()
+
+    def test_interrupted_automatic_close_cleans_up_only_the_control_group(self):
+        for error in (KeyboardInterrupt, OSError):
+            with self.subTest(error=error):
+                self.stop_group.reset_mock()
+                self.helper.communicate.side_effect = error
+                with self.assertRaises(error):
+                    q.close_questlog(self.wine, self.log_path, "Steam is waiting to start AION 2")
+                self.stop_group.assert_called_once_with(103, q.signal.SIGKILL)
+                self.stop.assert_not_called()
+
+    def test_tray_commands_keep_the_usual_timeout_and_wrapper_cleanup(self):
+        self.helper.communicate.side_effect = q.subprocess.TimeoutExpired("questlog_ctl.exe", 120)
+        self.assertEqual(q.run_ctl(self.wine, "hide-tray", self.log_path), -1)
+        self.helper.communicate.assert_called_once_with(timeout=120)
+        self.helper.kill.assert_called_once_with()
+        self.stop_group.assert_not_called()
+
+
 class OrphanedQuestlogTest(unittest.TestCase):
     """A Questlog left by a launcher that ended (status window closed) is ended and started again."""
 

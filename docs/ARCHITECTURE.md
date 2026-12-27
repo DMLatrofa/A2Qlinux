@@ -93,8 +93,8 @@ open a status window (§12 "Shown version", §9.1).
 - **I2 — Questlog only.** Nothing A2Qlinux does acts on other programs in the
   prefix (the game, other meters such as NotMeter). Per-object Windows calls
   (one icon, one window) are used instead of prefix- or session-wide switches.
-  The one exception, `wineboot -e` in `close_questlog`, runs only when the
-  game has been gone for `GAME_EXIT_GRACE` seconds (see §6.4). After the game,
+  `close_questlog` sends the log-off messages to Questlog's main window
+  alone (§6.4), including when Steam is waiting to start the game. After the game,
   the game's own `steam.exe` is ended (§6.7), as Steam's Stop would; only once
   `AION2.exe` is gone and only the `steam.exe` below Steam's reaper for the
   game. With the user's consent, `a2qlinux-setup` adds one registry entry
@@ -485,7 +485,8 @@ launch (`steam_launch_pending`). It looks for Proton's own process,
 its environment, while no `AION2.exe` runs yet. It then closes Questlog
 (`close_questlog`), waits for the game (`wait_for_game_or_cancel`) and starts
 Questlog again on the same bridge. If Steam gives up (10 s with no pending
-launch), Questlog comes back without the game.
+launch), Questlog comes back without the game. Other programs in the
+prefix stay open and can keep Proton waiting until the player closes them.
 
 Only Proton's process counts, in exactly that shape. An earlier version
 matched any process whose command line contained `waitforexitandrun`. Steam
@@ -503,9 +504,9 @@ restarted to release Steam (§6.7).
 
 Questlog and the game share one Wine session in one prefix, so they have to
 run on the same Proton: two Protons would bring up two `wineserver`s of
-different builds over the same prefix. A2Qlinux runs every Windows program
-in the prefix - Questlog, `questlog_ctl.exe`, `wineboot -e` - on the game's
-Proton itself (`a2qlinux/proton.py`, class `Wine`), the way Steam runs the
+different builds over the same prefix. A2Qlinux runs Questlog and
+`questlog_ctl.exe` on the game's Proton itself (`a2qlinux/proton.py`,
+class `Wine`), the way Steam runs the
 programs it starts beside a game.
 
 **Why not protontricks any more.** Until 0.9.0 those programs were started
@@ -963,14 +964,30 @@ game running, packets keep arriving, so the quit takes up to 10.5 s:
   shown. Once `end-session` has been sent, such a request makes the launcher
   start Questlog again on the same bridge after it has gone.
 
-`after_game = "close"` (§13) or `--close-with-game` uses `close_questlog`
-instead: `wineboot -e` `GAME_EXIT_GRACE` seconds (setting `after_game_delay`,
-15 by default) after `AION2.exe` has gone, by which time nothing is left
-but Questlog. It was written before `questlog_ctl.exe` existed and is kept for
-that case. `wineboot -e` must never be sent while the game runs or is
-starting (§5.2).
+For the Steam fallback (§5.2) and automatic close after a game,
+`close_questlog` sends `questlog_ctl.exe end-session` to the same window
+as a tray quit. These two automatic paths give the helper and the wait
+for Questlog to exit a total of `QUESTLOG_QUIT_WAIT` (20 s). If the helper
+times out or the call is interrupted, the launcher stops its private
+process group so a child of the Proton wrapper cannot keep Steam waiting.
+An interruption then propagates to the caller. If Questlog is still running
+at the deadline, the launcher logs the fallback and sends SIGTERM only to
+its remaining processes.
 
-After either way of ending Questlog with the game gone,
+With `after_game = "close"` (§13) or `--close-with-game`, the launcher
+calls `close_questlog` once `AION2.exe` has been gone for `GAME_EXIT_GRACE`
+seconds (setting `after_game_delay`, 15 by default). A game that returns
+during that delay cancels the close.
+
+To check both automatic paths in a disposable prefix, keep Notepad open
+alongside Questlog. Simulate a pending Steam launch (§5.2) and check that
+only Questlog closes. End the simulated launch and wait for Questlog to
+reopen. With `--close-with-game`, start and stop a stand-in for `AION2.exe`,
+then check that Questlog closes after the configured delay. In both cases look for
+`end-session: sent to Questlog's main window` in `launcher.log` and check
+that the same Notepad process is still running.
+
+After a tray quit with the game gone or an automatic post-game close,
 `release_steam_after_questlog` waits up to `SESSION_END_WAIT` for the Wine
 session to close and ends any `steam.exe` of the game left over (§6.7, step
 3b). Without that, a quit in the two seconds before the launcher releases

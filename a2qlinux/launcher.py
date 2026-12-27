@@ -713,26 +713,39 @@ class QuitControl:
         self.due_at = None
 
 
-def run_ctl(wine, command, log_path):
+def run_ctl(wine, command, log_path, *, deadline=None):
     """Run questlog_ctl.exe <command> in the game prefix (a2qlinux.proton.Wine); log what it reports.
 
     Returns its exit code.
     """
-    with log_path.open("ab") as wine_log:
+    with log_path.open("ab") as wine_log, subprocess.Popen(
+            wine.command(CTL, command), env=wine.environment(share=[CTL.parent]),
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=wine_log,
+            start_new_session=True) as helper:
         try:
-            done = subprocess.run(wine.command(CTL, command), env=wine.environment(share=[CTL.parent]),
-                                  stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=wine_log,
-                                  timeout=120, start_new_session=True)
-        except subprocess.TimeoutExpired:
-            log(f"questlog_ctl.exe {command} did not finish within 120 s.")
+            timeout = 120 if deadline is None else max(0, deadline - time.monotonic())
+            output, _ = helper.communicate(timeout=timeout)
+        except BaseException as error:
+            if deadline is None:
+                helper.kill()
+            else:
+                # Automatic close must also stop a stuck child of the Proton wrapper.
+                # This private process group belongs to the control call alone.
+                try:
+                    os.killpg(helper.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+            if not isinstance(error, subprocess.TimeoutExpired):
+                raise
+            log(f"questlog_ctl.exe {command} did not finish within {timeout:.0f} s.")
             return -1
-    lines = [line for line in done.stdout.decode("utf-8", "replace").splitlines() if line.strip()]
+    lines = [line for line in output.decode("utf-8", "replace").splitlines() if line.strip()]
     for line in lines:
         log(f"Questlog control: {line}")
     if not lines:
-        log(f"questlog_ctl.exe {command} printed nothing (exit code {done.returncode}); "
+        log(f"questlog_ctl.exe {command} printed nothing (exit code {helper.returncode}); "
             f"Wine's output is in {log_path}.")
-    return done.returncode
+    return helper.returncode
 
 
 def run_ctl_async(wine, command, log_path):
@@ -932,25 +945,29 @@ def check_for_updates(questlog_dir, state_dir, checked=lambda: None):
 
 
 GAME_EXIT_GRACE = 15      # s without AION2.exe before Questlog closes with the game; set from config (after_game_delay)
-QUESTLOG_QUIT_WAIT = 20   # s for Questlog to quit after the session end
+QUESTLOG_QUIT_WAIT = 20   # s for Questlog to quit, including the helper on automatic close
 
 
-def wait_for_questlog_exit(saved_note):
+def wait_for_questlog_exit(saved_note, *, deadline=None):
     """After a session end: wait for all of Questlog's processes to go; stop any left over."""
-    deadline = time.monotonic() + QUESTLOG_QUIT_WAIT
-    while time.monotonic() < deadline:
-        if not game_processes(APPID, ["questlog.exe"])["questlog.exe"]:
+    if deadline is None:
+        deadline = time.monotonic() + QUESTLOG_QUIT_WAIT
+    while True:
+        left = game_processes(APPID, ["questlog.exe"])["questlog.exe"]
+        if not left:
             log("Questlog closed.")
             return
-        time.sleep(0.5)
-    left = game_processes(APPID, ["questlog.exe"])["questlog.exe"]
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(0.5, remaining))
+    log(f"Questlog was still running after {QUESTLOG_QUIT_WAIT} s ({saved_note}). "
+        "Sending SIGTERM to its remaining processes.")
     for pid in left:
         try:
             os.kill(pid, signal.SIGTERM)
         except ProcessLookupError:
             pass
-    log(f"Questlog did not quit within {QUESTLOG_QUIT_WAIT} s of the session end; "
-        f"stopped its {len(left)} processes ({saved_note}).")
 
 
 def session_wineserver(prefix):
@@ -1239,33 +1256,15 @@ def release_steam_after_questlog(prefix, then=""):
     return False
 
 
-def close_questlog(prefix, wine, log_path):
-    """Close Questlog after the game has gone, the way Windows does at log-off.
+def close_questlog(wine, log_path, saved_note):
+    """Close only Questlog when yielding to Steam or after the game exits.
 
-    Closing its window only hides Questlog to the tray. A session end
-    (`wineboot -e`) makes it quit; it went in 2-3 s when measured. Questlog
-    keeps unsaved changes for at most 10 s (combat data) and 0.5 s (settings),
-    so after GAME_EXIT_GRACE nothing is lost even if it has to be stopped hard.
-    The wineboot launcher itself does not return once the session has ended,
-    so it is stopped here as soon as Questlog is gone.
+    Send log-off messages to Questlog's main window. The helper and the
+    wait for its processes to exit share the original automatic close deadline.
     """
-    wineboot = prefix / "drive_c" / "windows" / "system32" / "wineboot.exe"
-    with log_path.open("ab") as out:
-        ender = subprocess.Popen(wine.command(wineboot, "-e"), env=wine.environment(),
-                                 stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                                 start_new_session=True)
-    try:
-        wait_for_questlog_exit(f"its data had been saved for {GAME_EXIT_GRACE} s")
-    finally:
-        try:
-            os.killpg(ender.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        try:
-            ender.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            os.killpg(ender.pid, signal.SIGKILL)
-            ender.wait(timeout=5)
+    deadline = time.monotonic() + QUESTLOG_QUIT_WAIT
+    run_ctl(wine, "end-session", log_path, deadline=deadline)
+    wait_for_questlog_exit(saved_note, deadline=deadline)
 
 
 class QuestlogLaunch:
@@ -1667,7 +1666,7 @@ def main():
                         "Wine prefix; closing Questlog now - it reopens once the game runs.")
                     tray.stop()
                     quit_control.reset()
-                    close_questlog(prefix, wine, log_path)
+                    close_questlog(wine, log_path, "Steam is waiting to start AION 2")
                     try:
                         questlog.wait(timeout=30)
                     except subprocess.TimeoutExpired:
@@ -1703,7 +1702,7 @@ def main():
                     if not closing and time.monotonic() - game_gone_since >= GAME_EXIT_GRACE:
                         closing = True
                         tray.stop()
-                        close_questlog(prefix, wine, log_path)
+                        close_questlog(wine, log_path, f"AION 2 has been closed for {GAME_EXIT_GRACE:g} s")
                         release_steam_after_questlog(prefix)
                 elif not quit_control.quitting:
                     steam_pids = game_processes(APPID, ["steam.exe"])["steam.exe"]
