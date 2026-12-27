@@ -23,23 +23,19 @@ once Questlog runs. If Questlog is already open when you press Play, the game
 starts at once and joins it; nothing restarts. `a2qlinux-setup` tells you at
 its end whether the launch option is set.
 
-**Play without the launch option, with Questlog open.** This works too, but
-you will see Questlog close and come back. The reason: before Steam starts
-the game under Proton, it waits until nothing else runs in the game's
-Windows environment, and Questlog runs there. Left alone, the game would
-wait for as long as Questlog stays open. So when A2Qlinux sees Steam
-waiting, it closes Questlog (the status window says `Steam is starting
-AION 2 and waits …`), lets the game start, and opens Questlog again a few
-seconds later (`AION 2 is running; reopening Questlog.`). With the launch
-option none of this happens, because Questlog is then started first and the
-game joins it instead of waiting for it.
+**Play without the launch option, with Questlog open.** This works too. By
+itself, Steam would wait until nothing else runs in the game's Windows
+environment, and Questlog runs there. A2Qlinux sees Steam waiting and ends
+that wait, so the game starts beside Questlog. Questlog and any other
+program there, such as a second meter, stay open.
 
-If another Windows program is running in the game's environment,
-A2Qlinux leaves it open. Steam may wait for that program too. Save your
-work and close it yourself if Play is still waiting after Questlog closes.
+In rare cases this is not possible, for example right after you chose
+another Proton version for the game. Questlog then closes, the game starts,
+and Questlog comes back a few seconds later. Other programs stay open, and
+Steam may wait for them: if it does, a notification names the program. Save
+your work there and close it.
 
-Questlog cannot simply run in a Windows environment of its own to avoid
-this: it recognises the game by looking for it among the programs running
+Questlog cannot simply run in a Windows environment of its own: it recognises the game by looking for it among the programs running
 next to it, and under Proton it only sees the programs in its own
 environment.
 
@@ -96,7 +92,7 @@ and Steam counts the game as running until then. A2Qlinux ends that helper
 once the game has gone, the same way Steam's own Stop button does.
 
 One case still needs Questlog to restart: when the game was started before
-Questlog (Play without the launch option above). Then the game's start owns
+Questlog. Then the game's start owns
 the Windows environment Questlog runs in. About 10 seconds after the game
 ends, once Questlog has saved the last fight, Questlog briefly closes and
 comes back as it was: with its window open if it was open, otherwise only in

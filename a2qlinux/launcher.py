@@ -347,6 +347,77 @@ def steam_launch_pending(appid):
     return any(args[2] == "waitforexitandrun" for _, args in game_proton_processes(appid))
 
 
+WAITER_WAIT = 30      # s Proton may take to prepare the prefix before its wait must show
+WAITER_END_WAIT = 5   # s for Proton's wait to end after SIGTERM
+
+
+def proton_wait(proton_pid, prefix, table):
+    """PID of the `wineserver -w` Proton waits with before it starts the game, or None.
+
+    Only a direct child of the game's Proton process, on the game's own
+    prefix: Proton also runs `wineserver -w` while it builds its default
+    prefix, and that wait must run its course.
+    """
+    for pid, (parent, _, argv0) in table.items():
+        if parent != proton_pid or exe_name(argv0) != "wineserver":
+            continue
+        if _read(f"/proc/{pid}/cmdline", 4096).rstrip("\0").split("\0")[1:] != ["-w"]:
+            continue
+        env = dict(item.split("=", 1) for item in _read(f"/proc/{pid}/environ").split("\0") if "=" in item)
+        if env.get("WINEPREFIX") and Path(env["WINEPREFIX"]).resolve() == Path(prefix).resolve():
+            return pid
+    return None
+
+
+class GameJoin:
+    """Lets a game started without a2qlinux-steam join the running Wine session (§5.2).
+
+    Proton starts the game as soon as its `wineserver -w` has ended, however
+    it ended. Ending that one process therefore lets the game start beside
+    Questlog and any other program in the prefix, and nothing has to close.
+    """
+
+    def __init__(self):
+        self.proton = None      # PID of the launch being followed
+        self.since = None       # when it was first seen, or its wait was ended
+        self.waiter = None      # the wait that was ended
+        self.joined = False
+
+    def check(self, appid, prefix, folder, now):
+        """One look at the launch: None (nothing to do), "joined" (once), or why Questlog must close instead."""
+        launch = next(((pid, Path(args[1]).parent) for pid, args in game_proton_processes(appid)
+                       if args[2] == "waitforexitandrun"), None)
+        if launch is None or game_processes(appid, ["aion2.exe"])["aion2.exe"]:
+            self.__init__()
+            return None
+        pid, game_folder = launch
+        if pid != self.proton:
+            self.__init__()
+            self.proton, self.since = pid, now
+        if self.joined:
+            return None
+        if game_folder.resolve() != Path(folder).resolve():
+            return f"the game starts on another Proton ({game_folder.name}) than Questlog runs on"
+        table = process_table()
+        if self.waiter is None:
+            waiter = proton_wait(pid, prefix, table)
+            if waiter is not None:
+                with suppress(ProcessLookupError):
+                    os.kill(waiter, signal.SIGTERM)
+                self.waiter, self.since = waiter, now
+            elif any(parent == pid and exe_name(argv0) == "steam.exe" for parent, _, argv0 in table.values()):
+                self.joined = True      # already past its wait
+            elif now - self.since >= WAITER_WAIT:
+                return f"Proton's wait was not found within {WAITER_WAIT} s"
+            return None
+        if self.waiter not in table:
+            self.joined = True
+            return "joined"
+        if now - self.since >= WAITER_END_WAIT:
+            return f"Proton's wait (process {self.waiter}) did not end"
+        return None
+
+
 # The parts of a Wine session that end by themselves once its programs have: Windows' own services and
 # Proton's helper xalia. Questlog's and steam.exe are handled elsewhere.
 NOT_A_BLOCKER = {"steam.exe", "questlog.exe", "questlog-launcher.exe", "xalia.exe"}
@@ -1667,6 +1738,7 @@ def main(argv=None, *, status_window=True):
 
             trial = {"until": 0.0}      # end of a just-installed update's trial run
             start_watch = StartWatch()
+            game_join = GameJoin()
 
             def start_questlog(hidden=False):
                 # A fresh Questlog shows its window (unless hidden); earlier "open" requests are answered by that.
@@ -1785,9 +1857,15 @@ def main(argv=None, *, status_window=True):
                         continue
                     log("Questlog has quit.")
                     return 0
-                if not game_seen and steam_launch_pending(APPID):
-                    log("Steam is starting AION 2 and waits until nothing else runs in the game's "
-                        "Wine prefix; closing Questlog now - it reopens once the game runs.")
+                join = None if game_seen else game_join.check(APPID, prefix, wine.folder, time.monotonic())
+                if join == "joined":
+                    log("Steam is starting AION 2; ended Proton's wait for an empty Wine prefix, so the game "
+                        "starts beside Questlog.")
+                    if quit_control.quitting:
+                        requests.put("keep")    # as a2qlinux-steam asks when the game starts during a quit
+                elif join:
+                    log(f"Steam is starting AION 2, but it cannot join Questlog: {join}. Closing Questlog now - "
+                        "it reopens once the game runs.")
                     tray.stop()
                     quit_control.reset()
                     close_questlog(wine, log_path, "Steam is waiting to start AION 2")

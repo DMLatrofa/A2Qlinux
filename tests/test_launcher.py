@@ -1,5 +1,6 @@
 import io
 import os
+import signal
 import tempfile
 import threading
 import time
@@ -1237,6 +1238,116 @@ class CloseQuestlogTest(unittest.TestCase):
         self.helper.communicate.assert_called_once_with(timeout=120)
         self.helper.kill.assert_called_once_with()
         self.stop_group.assert_not_called()
+
+
+class GameJoinTest(unittest.TestCase):
+    """Play without a2qlinux-steam: only Proton's own wait is ended, so the game joins the session."""
+
+    PREFIX = "/s/compatdata/3393110/pfx"
+    GAME = "/s/AION2/AION2.exe"
+
+    def setUp(self):
+        from unittest import mock
+        self.verb, self.running, self.killed, self.ends = "waitforexitandrun", set(), [], True
+        self.launch = 50
+        self.table = {                  # pid: (parent, command line, WINEPREFIX)
+            40: (1, "/p/bin/wineserver", self.PREFIX),              # the session itself
+            41: (1, "/p/bin/wineserver\0-w", self.PREFIX),          # somebody else's wait
+            51: (50, "/p/bin/wineserver\0-w", self.PREFIX + "/"),
+        }
+        for name, value in {
+                "game_proton_processes": lambda appid: [(self.launch, ["python3", "/p/proton", self.verb, self.GAME])]
+                if self.launch else [],
+                "game_processes": lambda appid, names: {"aion2.exe": self.running},
+                "process_table": lambda: {pid: (parent, "", line.split("\0")[0])
+                                          for pid, (parent, line, _) in self.table.items()},
+                "_read": self.read}.items():
+            self.enterContext(mock.patch.object(q, name, value))
+        self.enterContext(mock.patch.object(q.os, "kill", self.kill))
+        self.join = q.GameJoin()
+
+    def read(self, path, *_):
+        _, _, pid, what = path.split("/")
+        return self.table[int(pid)][1] + "\0" if what == "cmdline" else f"A=b\0WINEPREFIX={self.table[int(pid)][2]}\0"
+
+    def kill(self, pid, number):
+        self.killed.append((pid, number))
+        if self.ends:
+            del self.table[pid]
+
+    def check(self, now, folder="/p"):
+        return self.join.check(q.APPID, self.PREFIX, folder, now)
+
+    def test_only_protons_wait_is_ended_and_the_join_reported_once(self):
+        self.assertIsNone(self.check(0))
+        self.assertEqual(self.killed, [(51, signal.SIGTERM)])
+        self.assertEqual(self.check(0.5), "joined")
+        for now in (1, 60, 600):                        # however long the game takes to appear
+            self.assertIsNone(self.check(now))
+        self.assertEqual(len(self.killed), 1)
+
+    def test_the_wait_of_protons_default_prefix_is_left_alone(self):
+        self.table[51] = (50, "/p/bin/wineserver\0-w", "/p/files/share/default_pfx/")
+        self.assertIsNone(self.check(0))
+        self.assertEqual(self.killed, [])
+
+    def test_a_wineserver_that_is_not_waiting_is_left_alone(self):
+        self.table[51] = (50, "/p/bin/wineserver", self.PREFIX)
+        self.check(0)
+        self.assertEqual(self.killed, [])
+
+    def test_a_program_named_differently_is_left_alone(self):
+        self.table[51] = (50, "/p/bin/wine\0-w", self.PREFIX)
+        self.check(0)
+        self.assertEqual(self.killed, [])
+
+    def test_another_proton_does_not_join(self):
+        self.assertIn("another Proton", self.check(0, folder="/other"))
+        self.assertEqual(self.killed, [])
+
+    def test_a_wait_that_shows_late_is_still_ended(self):
+        waiter = self.table.pop(51)
+        self.assertIsNone(self.check(0))
+        self.assertIsNone(self.check(q.WAITER_WAIT - 1))
+        self.table[51] = waiter
+        self.assertIsNone(self.check(q.WAITER_WAIT))
+        self.assertEqual(self.check(q.WAITER_WAIT + 1), "joined")
+
+    def test_a_wait_never_found_falls_back(self):
+        del self.table[51]
+        self.assertIsNone(self.check(0))
+        self.assertIn("not found", self.check(q.WAITER_WAIT))
+
+    def test_a_game_already_past_its_wait_does_not_fall_back(self):
+        del self.table[51]
+        self.table[52] = (50, r"c:\windows\system32\steam.exe", self.PREFIX)
+        self.check(0)
+        self.assertIsNone(self.check(q.WAITER_WAIT + 1))
+
+    def test_a_wait_that_does_not_end_falls_back(self):
+        self.ends = False
+        self.assertIsNone(self.check(0))
+        self.assertIsNone(self.check(q.WAITER_END_WAIT - 1))
+        self.assertIn("did not end", self.check(q.WAITER_END_WAIT))
+        self.assertEqual(len(self.killed), 1)
+
+    def test_a_launch_switched_by_the_launch_option_is_left_alone(self):
+        self.verb = "run"
+        self.assertIsNone(self.check(0))
+        self.assertEqual(self.killed, [])
+
+    def test_a_running_game_is_left_alone(self):
+        self.running = {60}
+        self.assertIsNone(self.check(0))
+        self.assertEqual(self.killed, [])
+
+    def test_the_next_launch_joins_too(self):
+        self.check(0), self.check(1)
+        self.launch = 70
+        self.table[71] = (70, "/p/bin/wineserver\0-w", self.PREFIX)
+        self.assertIsNone(self.check(2))
+        self.assertEqual(self.check(3), "joined")
+        self.assertEqual([pid for pid, _ in self.killed], [51, 71])
 
 
 class SteamKeptWaitingTest(unittest.TestCase):

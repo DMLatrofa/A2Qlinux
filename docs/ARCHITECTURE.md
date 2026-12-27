@@ -479,21 +479,63 @@ a second, the game joined its session, and after the game Steam was released
 by ending `steam.exe` (§6.7) while Questlog and its `wineserver` ran on, not
 restarted.
 
-### 5.2 Fallback without the launch option
+### 5.2 Play without the launch option
 
-When Play is pressed without `a2qlinux-steam`, the launcher sees a pending
-launch (`steam_launch_pending`). It looks for Proton's own process,
-`python3 …/proton waitforexitandrun …AION2.exe`, with the game's app id in
-its environment, while no `AION2.exe` runs yet. It then closes Questlog
-(`close_questlog`), waits for the game (`wait_for_game_or_cancel`) and starts
-Questlog again on the same bridge. If Steam gives up (10 s with no pending
-launch), Questlog comes back without the game. Other programs in the
-prefix stay open and can keep Proton waiting until the player closes them.
-If one that was running when Questlog closed still runs `BLOCKER_WAIT` (10 s)
-later, a notification and the log name it (`other_programs`). Programs that
-appear later are not named: they belong to the game's own start. Nor are
-Windows programs from `system32`, where Wine's own services live, so
-a Notepad left open holds Steam without being named.
+When Play is pressed without `a2qlinux-steam`, nobody has switched Proton's
+verb, and Proton waits for an empty prefix. The launcher then does the same
+job from outside: it ends that wait, and the game joins the running session.
+Neither Questlog nor any other program in the prefix has to close.
+
+It works because of how Proton waits. Its `waitforexitandrun` branch runs
+`wineserver -w` as a child process, ignores how that ended, and goes on to
+start the game exactly as `run` does. The same lines are in Proton CachyOS,
+GE-Proton 11, UMU-Proton 10 and Valve's 9, 10, 11, Hotfix and Experimental.
+
+`GameJoin.check` looks every 0.5 s while no game has been seen:
+
+1. It finds the launch: Proton's own process, `python3 …/proton
+   waitforexitandrun …AION2.exe`, with the game's app id in its environment,
+   while no `AION2.exe` runs.
+2. It finds that process's wait (`proton_wait`): a direct child, `wineserver`
+   with `-w` as its only argument, whose `WINEPREFIX` is the game's prefix.
+   Proton also runs `wineserver -w` while it builds its default prefix after
+   an update; ending that one would leave the default prefix half built.
+3. It sends that process SIGTERM. The session's own `wineserver` is another
+   process and is not touched. Once the wait has gone, the launch is left
+   alone, however long the game takes to appear.
+
+The session belongs to Questlog's launch, as with the launch option, so
+Steam is released after the game without restarting Questlog (§6.7). A quit
+in progress is called off, as the launch option does.
+
+Checked in a throwaway prefix on Proton CachyOS 11 with stand-ins, Notepad
+for the program already running and `cmd.exe` for the game (27 December
+2026): the game waited until the wait was ended, then started within a second
+on the same `wineserver`; Notepad ran on after it had ended.
+
+This needs a running A2Qlinux. Another program alone in the prefix keeps the
+game waiting as it does without A2Qlinux.
+
+#### Fallback: closing Questlog
+
+Questlog is closed for the game when joining is not possible:
+
+- the game starts on another Proton than Questlog runs on (two builds of
+  Wine must not share a session, §5.3);
+- no wait shows within `WAITER_WAIT` (30 s) of the launch and the game's
+  `steam.exe` has not started either;
+- the wait does not end within `WAITER_END_WAIT` (5 s).
+
+The launcher logs which, closes Questlog (`close_questlog`), waits for the
+game (`wait_for_game_or_cancel`) and starts Questlog again on the same
+bridge. If Steam gives up (10 s with no pending launch), Questlog comes back
+without the game. Other programs in the prefix stay open and can keep Proton
+waiting until the player closes them. If one that was running when Questlog
+closed still runs `BLOCKER_WAIT` (10 s) later, a notification and the log
+name it (`other_programs`). Programs that appear later are not named: they
+belong to the game's own start. Nor are Windows programs from `system32`,
+where Wine's own services live, so a Notepad left open holds Steam without
+being named.
 
 Only Proton's process counts, in exactly that shape. An earlier version
 matched any process whose command line contained `waitforexitandrun`. Steam
@@ -987,7 +1029,8 @@ seconds (setting `after_game_delay`, 15 by default). A game that returns
 during that delay cancels the close.
 
 To check both automatic paths in a disposable prefix, keep Notepad open
-alongside Questlog. Simulate a pending Steam launch (§5.2) and check that
+alongside Questlog. Simulate a pending Steam launch on
+another Proton, which takes the fallback of §5.2, and check that
 only Questlog closes. End the simulated launch and wait for Questlog to
 reopen. With `--close-with-game`, start and stop a stand-in for `AION2.exe`,
 then check that Questlog closes after the configured delay. In both cases look for
@@ -1249,7 +1292,7 @@ with the session's services (`explorer.exe`, `services.exe`, `winedevice.exe`,
 | Session started by | Left of the game's launch once `AION2.exe` is gone | Remedy |
 |---|---|---|
 | Questlog's launch (the normal case, §5.1) | Proton's script and `steam.exe` | end `steam.exe`; Questlog stays as it is |
-| the game's launch (Play without the launch option, §5.2; or Questlog not up in time) | also the `wineserver` and the session's services | Questlog has to leave the session: restart it |
+| the game's launch (the game was running before Questlog, the fallback of §5.2, or Questlog not up in time) | also the `wineserver` and the session's services | Questlog has to leave the session: restart it |
 
 **What the launcher does**, unless `after_game = "close"` (or
 `--close-with-game`) or a quit is in progress. Every 0.5 s once `AION2.exe`
@@ -2392,8 +2435,9 @@ processes was left at the first look, 0.1 s later.
    Questlog logs `[alerts] Notifications are not supported, skipped <name>`.
    The in-game alert overlay works. The launcher could show these through
    the Linux desktop instead; not investigated.
-4. The fallback of §5.2 has not been run with the game since its process
-   match was corrected.
+4. Joining a game started without the launch option (§5.2) was tried with
+   stand-ins on Proton CachyOS 11 only, not yet with the game; its fallback
+   has not been run with the game since its process match was corrected.
 5. Questlog's keyboard shortcuts while the game has focus have not been
    tested.
 6. A VPN switching servers while the game runs, tried with the game
