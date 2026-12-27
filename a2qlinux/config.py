@@ -23,8 +23,8 @@ import re
 import tomllib
 
 CONFIG_PATH = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "a2qlinux" / "config.toml"
-# Closing Questlog after the game does not wait for it to save, so the delay
-# must cover the time Questlog takes to save game data (see launcher.SAVE_WAIT).
+# The delay covers one save interval (launcher.SAVE_WAIT). Late data can
+# extend the wait by up to one more interval before end-session.
 MIN_AFTER_GAME_DELAY = 10.5
 
 
@@ -51,8 +51,9 @@ SETTINGS = {
                           '"close": Questlog closes with the game.',
                           choices=("keep", "close")),
     "after_game_delay": Setting(15, (int, float),
-                                'With after_game = "close": seconds after the game exits before Questlog closes '
-                                f"(a game restarted sooner keeps it open). At least {MIN_AFTER_GAME_DELAY:g}.",
+                                'With after_game = "close", wait at least this many seconds after the game exits. '
+                                f"Set to {MIN_AFTER_GAME_DELAY:g} or more. Saving late data can add up to "
+                                f"{MIN_AFTER_GAME_DELAY:g} seconds. Restarting the game cancels the close.",
                                 minimum=MIN_AFTER_GAME_DELAY),
     "auto_update": Setting(True, bool, "Download new Questlog versions in the background and install them "
                                        "at the next start."),

@@ -12,7 +12,9 @@ A2Qlinux, what causes them and what to do, followed by common questions.
 | "Questlog is still running from an A2Qlinux that has ended …" in the status window | the status window of an earlier start was closed, which left Questlog without traffic and without a tray icon | nothing: after about 10 seconds, so that Questlog has saved, A2Qlinux closes it and starts it again |
 | "Capture bridge closed the connection" | A2Qlinux stopped | read the status window, start again |
 | "Aion 2's traffic can't be read" before you log in | harmless, it goes away on its own | log in to a server |
-| "Questlog is already running in the game prefix without the capture bridge" | a Questlog started outside A2Qlinux is open | quit it from its own tray icon, start again from the menu |
+| "Questlog is running outside this launcher or its ownership could not be verified" | another installation, or insufficient evidence to identify a previous launch | quit that copy before starting A2Qlinux. If it has no icon, close the game and log out and back in after saving your work. |
+| "Proton did not finish starting or stopping Questlog" | the previous command is still pending or a quit arrived before Questlog started | wait for Proton to finish. Quit Questlog if it opens, then start A2Qlinux again. If it keeps happening, include `launcher.log` in a problem report. |
+| Questlog's window stays frozen or remains on screen after a crash | its main process may have left helpers behind | choose **Restart Questlog** from the tray, or start A2Qlinux again if the launcher has ended. A2Qlinux leaves unidentified copies alone. |
 | "Settings: … line N …" in the status window, or a notification about the settings file | a mistake in `~/.config/a2qlinux/config.toml` | fix that line; until then the setting keeps its default |
 | Steam shows AION 2 as running after you closed it | a program the game started is still ending, or the game was started before Questlog and Questlog restarts about 10 seconds after the game; or another Windows program started in the game's environment still runs | wait 30 seconds; the status window says what it ended or which program holds the game; Stop in Steam is safe, it does not touch Questlog |
 | Steam keeps saying "launching" after Questlog closes | without the launch option, Steam waits for all programs in the game's Windows environment to exit | a notification names the program after about 10 seconds; save your work there and close it. See [Starting Questlog](USING.md#starting-questlog) |
@@ -63,7 +65,7 @@ A2Qlinux, what causes them and what to do, followed by common questions.
 ## The tray icon
 
 A2Qlinux shows Questlog's icon in your desktop's system tray; its menu has
-Open Questlog and Quit Questlog. `a2qlinux-setup` checks that the icon can
+Open Questlog, Restart Questlog and Quit Questlog. `a2qlinux-setup` checks that the icon can
 run and prints what stands in the way:
 
 | What it prints | What to do |

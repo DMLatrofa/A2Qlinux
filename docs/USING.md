@@ -58,13 +58,11 @@ Questlog. It closes by itself when Questlog quits and stays open on an
 error until you press Enter. See [Reporting a problem](TROUBLESHOOTING.md#reporting-a-problem)
 for the log location.
 
-If you close the status window yourself, A2Qlinux stops, but Questlog
-stays open: it gets no more traffic, so it counts no fights, and the tray
-icon is gone with A2Qlinux, so there is nothing to quit it from. Start
-"A2Qlinux" from the menu again. The new status window says `Questlog is
-still running from an A2Qlinux that has ended`, waits about 10 seconds
-so that Questlog has saved, closes it, and starts it again with the
-traffic. The game keeps running meanwhile.
+If the status window closes while Questlog is running, Questlog can
+lose its live traffic and tray icon. Start A2Qlinux again. When it can
+verify the previous launch, it gives Questlog time to save, closes it
+and starts it again. If A2Qlinux cannot verify the running copy, close
+that copy yourself first. See [Troubleshooting](TROUBLESHOOTING.md).
 
 **If Questlog gets stuck while starting.** Very rarely, Questlog's start
 gets stuck inside Wine (the layer that runs Windows programs on Linux): its
@@ -116,7 +114,7 @@ are read when A2Qlinux starts.
 | `show_terminal` | `true` | open a terminal for launcher messages when starting from the menu, desktop icon or Steam |
 | `interface` | `""` | network interfaces to listen on: a name such as `"eth0"`, or a list such as `["eth0", "wg0"]`; empty: all of them, and Questlog follows the game on whichever it uses |
 | `after_game` | `"keep"` | after the game: `"keep"` keeps Questlog open, `"close"` closes it |
-| `after_game_delay` | `15` | with `"close"`: seconds after the game before Questlog closes; at least 10.5, so that Questlog has saved |
+| `after_game_delay` | `15` | With `"close"`, wait at least this many seconds after the game exits. Set to 10.5 or more. Saving late data can add up to 10.5 seconds. Restarting the game cancels the close. |
 | `auto_update` | `true` | update Questlog automatically ([UPDATING.md](UPDATING.md)) |
 | `update_check_hours` | `6` | hours between checks for a new Questlog |
 
@@ -215,6 +213,7 @@ responding.
    │                      │    about a newer Questlog)
    ├──────────────────────┤
    │  Open Questlog       │
+   │  Restart Questlog    │
    ├──────────────────────┤
    │  Quit Questlog       │
    └──────────────────────┘
@@ -236,8 +235,19 @@ A2Qlinux). The line stays until that news no longer holds. See
 |---|---|
 | left-click the icon, or **Open Questlog** | Questlog's window opens in front, after about 3 seconds |
 | close Questlog's window (X) | what Questlog's own setting for closing says: it hides to the background and keeps running, it quits, or (the default) it asks you which; the setting is in Questlog's settings, or is remembered when you tick "remember" in that question |
+| **Restart Questlog** | wait for pending saves, close Questlog and open a fresh window on the same connection to A2Qlinux |
 | **Quit Questlog** | the icon and window disappear at once; Questlog ends within about a second, or, while the game is running, up to 10 seconds later once it has saved; the status window then closes |
 | start "A2Qlinux" while Questlog runs | Questlog's window opens; no second copy starts |
+
+Choose **Restart Questlog** if its window freezes. The tray icon returns
+when A2Qlinux launches the replacement. You can keep playing. The meter
+and Tracker Map may need a zone change before they work again.
+Opening Questlog during a restart asks for the new window. It does
+not cancel the restart.
+
+If Proton stalls during a quit or restart, A2Qlinux stops waiting and
+shows a notification. Wait for Proton to finish. If Questlog opens,
+quit it and start A2Qlinux again. See [Troubleshooting](TROUBLESHOOTING.md).
 
 **Why quitting can take 10 seconds.** Questlog writes what it learns from the
 game to disk within 10 seconds, and the only way to end it from outside under

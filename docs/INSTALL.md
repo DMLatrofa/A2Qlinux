@@ -291,7 +291,7 @@ give the folders as `WINE_INCLUDE=<folder with windows/windows.h>` and
    settings, the status window opens in a terminal and Questlog follows.
    Keep the status window open while you use Questlog.
 2. Look at the system tray: one icon with a red Q, A2Qlinux's. Right-click it
-   to see Open Questlog and Quit Questlog.
+   to see Open Questlog, Restart Questlog and Quit Questlog.
 3. Start AION 2 from Steam and log in to a character.
 4. Look for `Game traffic is flowing to Questlog.` in the status window
    or `launcher.log`. Questlog shows your character and the damage meter

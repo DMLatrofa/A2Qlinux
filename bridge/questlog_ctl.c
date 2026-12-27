@@ -5,6 +5,8 @@
  *   questlog_ctl.exe show-tray     show it again (when our icon is gone)
  *   questlog_ctl.exe close-window  close Questlog's main window (what follows is Questlog's closeAction setting)
  *   questlog_ctl.exe end-session   tell Questlog the Windows session is ending
+ * All commands above accept a trailing --before=FILETIME to skip newer processes.
+ *
  *   questlog_ctl.exe folder-handler status|set|remove
  *                                  the prefix's handler for opening a folder (a2qlinux/open_folders.py)
  *
@@ -53,7 +55,9 @@
  * Questlog.exe. Every outcome is printed; the exit code is 0 on success. */
 #include <windows.h>
 #include <shellapi.h>
+#include <errno.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define ICON_ID 3
@@ -69,6 +73,10 @@ struct search {
     int count;
 };
 
+/* A delayed helper must not target a replacement started after the
+ * launcher checked which Questlog processes were running. */
+static FILETIME process_cutoff;
+
 static int is_questlog_process(DWORD pid)
 {
     WCHAR image[MAX_PATH];
@@ -80,6 +88,11 @@ static int is_questlog_process(DWORD pid)
     if (!process)
         return 0;
     ok = QueryFullProcessImageNameW(process, 0, image, &size);
+    if (ok && (process_cutoff.dwLowDateTime || process_cutoff.dwHighDateTime)) {
+        FILETIME created, exited, kernel, user;
+        ok = GetProcessTimes(process, &created, &exited, &kernel, &user)
+             && CompareFileTime(&created, &process_cutoff) <= 0;
+    }
     CloseHandle(process);
     if (!ok)
         return 0;
@@ -370,6 +383,18 @@ static int folder_handler(const WCHAR *action)
 
 static int run(int argc, WCHAR **argv)
 {
+    if (argc >= 3 && wcscmp(argv[1], L"folder-handler") && !wcsncmp(argv[argc - 1], L"--before=", 9)) {
+        const WCHAR *value = argv[argc - 1] + 9;
+        WCHAR *end;
+        ULARGE_INTEGER cutoff;
+        errno = 0;
+        cutoff.QuadPart = wcstoull(value, &end, 10);
+        if (*value < L'0' || *value > L'9' || errno == ERANGE || *end || !cutoff.QuadPart)
+            return 2;
+        process_cutoff.dwLowDateTime = cutoff.LowPart;
+        process_cutoff.dwHighDateTime = cutoff.HighPart;
+        argc--;
+    }
     if (argc == 2 && !wcscmp(argv[1], L"hide-tray"))
         return set_tray_hidden(1);
     if (argc == 2 && !wcscmp(argv[1], L"show-tray"))
@@ -381,7 +406,7 @@ static int run(int argc, WCHAR **argv)
     if (argc == 3 && !wcscmp(argv[1], L"folder-handler")
         && (!wcscmp(argv[2], L"status") || !wcscmp(argv[2], L"set") || !wcscmp(argv[2], L"remove")))
         return folder_handler(argv[2]);
-    printf("usage: questlog_ctl.exe hide-tray | show-tray | close-window | end-session"
+    printf("usage: questlog_ctl.exe (hide-tray | show-tray | close-window | end-session) [--before=FILETIME]"
            " | folder-handler status|set|remove\n");
     return 2;
 }
