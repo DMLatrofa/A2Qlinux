@@ -523,7 +523,9 @@ Checked with the game (27 December 2026, Proton CachyOS 11.0, Questlog
 0.1.65, started without a terminal): Play with Questlog open. Proton's wait
 was ended 2 s after its process appeared, and `AION2.exe` ran within a second
 of that. Questlog kept its process and its `wineserver`, followed the game's
-connection and received its traffic. Not checked with a second meter.
+connection and received its traffic. After a second such game Steam was
+released 3 s after `AION2.exe` exited, by ending `steam.exe` (§6.7), and
+Questlog ran on. Not checked with a second meter.
 
 This needs a running A2Qlinux. Another program alone in the prefix keeps the
 game waiting as it does without A2Qlinux.
@@ -2447,10 +2449,8 @@ processes was left at the first look, 0.1 s later.
    Questlog logs `[alerts] Notifications are not supported, skipped <name>`.
    The in-game alert overlay works. The launcher could show these through
    the Linux desktop instead; not investigated.
-4. After a game that joined without the launch option (§5.2), releasing
-   Steam while Questlog stays open was tried with stand-ins only. The
-   fallback of §5.2 has not been run with the game since its process match
-   was corrected.
+4. The fallback of §5.2 (closing Questlog for the game) has not been run
+   with the game since its process match was corrected.
 5. Questlog's keyboard shortcuts while the game has focus have not been
    tested.
 6. A VPN switching servers while the game runs, tried with the game
