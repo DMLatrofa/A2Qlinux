@@ -2,7 +2,8 @@
 # Build the Windows parts for x64 with clang and Wine's headers and import
 # libraries; no MinGW toolchain is needed:
 #   a2qlinux/bin/wpcap.dll        stand-in for Npcap's wpcap.dll, fed by the Linux side
-#   a2qlinux/bin/version.dll     loaded by Questlog.exe: hides its overlays while a Linux window is active, fixes thin text
+#   a2qlinux/bin/version.dll     loaded by Questlog.exe: hides its overlays while a Linux window is active, fixes thin text,
+#                                 paints the strip around its window dark
 #   a2qlinux/bin/questlog_ctl.exe acts on a running Questlog from inside its Wine session
 #   bridge/tests/*.exe            test programs for the three above
 #   tools/tcp_owner_probe.exe     diagnostic: does Wine report TCP connection owners
@@ -76,7 +77,7 @@ CF=(--target=x86_64-w64-windows-gnu -fuse-ld=lld -nostdinc -isystem "$W/msvcrt" 
 clang "${CF[@]}" -shared -o ../a2qlinux/bin/wpcap.dll wpcap_bridge.c -nostdlib -L"$L" -lucrtbase -lkernel32 -luser32 -lws2_32 \
     -Wl,--entry=DllMain
 clang "${CF[@]}" -shared -o ../a2qlinux/bin/version.dll focus_hook.c focus_hook.def -nostdlib -L"$L" \
-    -lucrtbase -lkernel32 -luser32 -lws2_32 -Wl,--entry=DllMain
+    -lucrtbase -lkernel32 -luser32 -lgdi32 -lws2_32 -Wl,--entry=DllMain
 clang "${CF[@]}" -o ../a2qlinux/bin/questlog_ctl.exe questlog_ctl.c -nostdlib -L"$L" -lucrtbase -lkernel32 -luser32 \
     -lshell32 -ladvapi32 -Wl,--entry=start
 clang "${CF[@]}" -o tests/bridge_client_test.exe tests/bridge_client_test.c -nostdlib -L"$L" -lucrtbase -lkernel32 \
@@ -85,6 +86,8 @@ clang "${CF[@]}" -o tests/focus_hook_test.exe tests/focus_hook_test.c -nostdlib 
     -luser32 -lshell32 -lversion -Wl,--entry=main
 clang "${CF[@]}" -o tests/font_hook_test.exe tests/font_hook_test.c -nostdlib -L"$L" -lucrtbase -lkernel32 \
     -lversion -ldwrite -Wl,--entry=main
+clang "${CF[@]}" -o tests/frame_hook_test.exe tests/frame_hook_test.c -nostdlib -L"$L" -lucrtbase -lkernel32 \
+    -luser32 -lgdi32 -lversion -Wl,--entry=main
 clang "${CF[@]}" -o tests/zorder_guard_test.exe tests/zorder_guard_test.c -nostdlib -L"$L" -lucrtbase -lkernel32 \
     -luser32 -lshell32 -Wl,--entry=start
 clang "${CF[@]}" -o ../tools/tcp_owner_probe.exe ../tools/tcp_owner_probe.c -nostdlib -L"$L" -lucrtbase \

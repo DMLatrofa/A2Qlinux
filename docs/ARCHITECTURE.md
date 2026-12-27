@@ -2002,6 +2002,38 @@ readable text with this one, in the main window and in the Damage Meter
 during a live group fight (27 December 2026, Omarchy 4.6.3, Proton
 Experimental 11.0-100, Questlog 0.1.65).
 
+### 6.15 A dark edge around Questlog's window
+
+**Symptom.** A white to grey strip, 4 pixels wide, along the left, right and
+bottom edge of Questlog's window. A maximized window does not show it.
+
+**Cause.** Questlog draws its own title bar and leaves the rest of the
+window's frame to the system. Windows makes that part invisible; Wine draws
+its classic frame there, in the system's light colours.
+
+**What our `version.dll` does**, in Questlog's main process only: a hook on
+the messages of the main thread, which creates all of Questlog's windows
+(`darken_frame`, `WH_CALLWNDPROCRET`). After each message on which Wine
+draws the frame (`after_message`), `paint_frame` fills everything between
+the window's edge and its content with `#121212`, the background colour
+Questlog gives its own windows. It acts on windows of class
+`Chrome_WidgetWin_1` with a sizing frame (`has_frame`), not on the overlays
+(non-activatable), nor on a window with a title bar drawn by Wine. The
+window's styles stay as they are, so moving, resizing and maximizing do not
+change. The log says "the frame around Questlog's window is drawn dark".
+
+**Rejected.** *Removing the frame* (`WS_CAPTION`, `WS_THICKFRAME`): tried
+with the game on KDE Plasma (27 December 2026), after which the window could
+no longer be resized properly. Dragging the left edge made it larger, the
+right edge smaller, and the bottom edge acted like the right one. *Changing
+the system colours* (`HKCU\Control Panel\Colors`): reaches every program in
+the prefix (I2).
+
+**Checked** with a copy of Questlog 0.1.65 in a throwaway prefix (Proton
+CachyOS 11.0) under a KWin session without a screen: strip light with the
+previous DLL, `#121212` on all three sides with this one, at the start, after
+a resize and after a move; and with `run_frame_hook_test.py` (§9).
+
 ## 7. Failure modes
 
 | Symptom | Cause | Where to look |
@@ -2164,6 +2196,7 @@ one** — §6.4.
 | folder handler (§6.10) | `tests/test_open_folders.py` (the setup step against a stand-in for `questlog_ctl.exe`; `registry_state` on `system.reg` text as Wine saves it; the value in Python equal to the one in `questlog_ctl.c`); the command itself in a throwaway prefix: `WINEPREFIX=<throwaway> wine questlog_ctl.exe folder-handler status` (then `set`, `remove`), and a test program making Chromium's call (`ShellExecuteExW`, verb `explore`, class `folder`, `SEE_MASK_IDLIST`) with a stand-in `xdg-open` first in `PATH` that records its argument |
 | process snapshot (§9.1) | `ProcessSnapshotTest` in `tests/test_diagnose.py` against a fake `/proc` tree (CPU time from the difference of the two readings, idle threads counted together, a process that ends between the readings); on a running Questlog, `python3 -c "from a2qlinux import diagnose; print('\n'.join(diagnose.questlog_snapshot()))"` |
 | focus hook (§6.12) | `tests/test_focus.py` (which windows are Wine's; only changes reported; `FocusFollower` passes the child's lines on and falls back to "in" with the reason logged once), `tests/test_pcap_bridge.py` (`focus`: state now and on change, token, a gone client dropped), `tests/test_launcher.py` (`install_focus_dll`; `version=n,b` only with our file); in a throwaway prefix, `WINEPREFIX=<throwaway> python3 bridge/tests/run_focus_hook_test.py <wine>`: `focus_hook_test.exe` with `version.dll` beside it starts a copy of itself that opens a window, and with a live `BridgeServer` switching in/out/in prints `other iconic no`, `yes`, `no` while its own window stays `no`, `PASS`; with `--no-dll`, `FAIL`; in the game prefix, `tools/foreground_probe.exe [seconds]` prints the foreground window, whether the game is topmost, and how many of Questlog's overlays are visible and topmost, on each change |
+| dark window edge (§6.15) | in a throwaway prefix, `WINEPREFIX=<throwaway> python3 bridge/tests/run_frame_hook_test.py <wine>`: `frame_hook_test.exe` opens windows like Questlog's and reads the colour of their edges; `PASS` when only the main window's is dark, also after a resize, a new title, a new icon and a change of activation; with `--no-dll`, `FAIL` |
 | variable fonts (§6.14) | in a throwaway prefix, `WINEPREFIX=<throwaway> python3 bridge/tests/run_font_hook_test.py <wine>`: `font_hook_test.exe` asks a font face for `IDWriteFontFace5` as Chromium does; `PASS` when it is refused in the main and page processes only, and `dwrite.dll`'s other answers and own use of it still work; with `--no-dll`, `FAIL` |
 | does the session survive a quit (§5.1) | without the game: a Windows program that only waits, started the way Steam starts the game (`<runtime>/_v2-entry-point --verb=waitforexitandrun -- <Proton>/proton run <program>.exe` with `STEAM_COMPAT_DATA_PATH` set), plays the game; quit Questlog and check that the program, the `wineserver` and `explorer.exe /desktop` run on, and which unit holds them (`/proc/<pid>/cgroup`) |
 | a stuck process (§6.9) | `gdb -p <pid> -batch -ex bt` as root (`ptrace_scope` 1 allows a user to trace only their own children); A2Qlinux never does this itself |

@@ -18,6 +18,10 @@ What changed for players, release by release. Technical details are in
   programs in the game's Windows environment stay open.
 - A wrong value in the settings file is shown in the message about it.
 
+### Fixed
+- The white strip along the edges of Questlog's window is dark now, like the
+  window itself.
+
 ## [0.11.1] — 2026-12-27
 
 ### Added

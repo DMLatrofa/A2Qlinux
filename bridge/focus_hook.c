@@ -49,7 +49,10 @@
  * for variable fonts: Wine has it but ignores the weight and width asked
  * for, so all of Questlog's text came out thin and narrow. Without it
  * Chromium draws such fonts with its own code, correctly
- * (docs/ARCHITECTURE.md §6.14). */
+ * (docs/ARCHITECTURE.md §6.14).
+ *
+ * In the main process it also paints the strip Wine leaves around Questlog's
+ * window dark instead of white (docs/ARCHITECTURE.md §6.15). */
 #include <winsock2.h>
 #include <windows.h>
 #include <shellapi.h>
@@ -340,6 +343,59 @@ static int hide_icon_on_add(void)
     return 0;
 }
 
+/* ---------------------------------------------------------------- dark window frame */
+
+#define FRAME_COLOUR RGB(0x12, 0x12, 0x12)     /* the background Questlog gives its own windows */
+static HBRUSH frame_brush;
+
+/* One of Questlog's framed windows, as opposed to its overlays and Electron's helper windows. */
+static int has_frame(HWND w)
+{
+    WCHAR class_name[32];
+    return (GetWindowLongW(w, GWL_STYLE) & WS_THICKFRAME)
+        && !(GetWindowLongW(w, GWL_EXSTYLE) & (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW))
+        && GetClassNameW(w, class_name, 32) && !wcscmp(class_name, L"Chrome_WidgetWin_1");
+}
+
+/* Fill what lies between the window's edge and its content. */
+static void paint_frame(HWND w)
+{
+    RECT all, inner;
+    HDC dc;
+    if (!GetWindowRect(w, &all) || !GetClientRect(w, &inner) || IsRectEmpty(&inner) || !(dc = GetWindowDC(w)))
+        return;
+    MapWindowPoints(w, NULL, (POINT *)&inner, 2);
+    if (inner.top - all.top >= GetSystemMetrics(SM_CYCAPTION)) {
+        ReleaseDC(w, dc);                  /* a title bar drawn by Wine: not a window Questlog draws to its top */
+        return;
+    }
+    OffsetRect(&inner, -all.left, -all.top);
+    OffsetRect(&all, -all.left, -all.top);
+    ExcludeClipRect(dc, inner.left, inner.top, inner.right, inner.bottom);
+    FillRect(dc, &all, frame_brush);
+    ReleaseDC(w, dc);
+}
+
+/* Called after a window of Questlog's main thread has handled a message: these are the ones on which Wine
+ * draws the frame. */
+static LRESULT CALLBACK after_message(int code, WPARAM wp, LPARAM lp)
+{
+    const CWPRETSTRUCT *m = (const CWPRETSTRUCT *)lp;
+    if (code == HC_ACTION
+        && (m->message == WM_NCPAINT || m->message == WM_NCACTIVATE || m->message == WM_SETTEXT
+            || m->message == WM_SETICON)
+        && has_frame(m->hwnd))
+        paint_frame(m->hwnd);
+    return CallNextHookEx(NULL, code, wp, lp);
+}
+
+/* Runs on Questlog's main thread, which creates all its windows. */
+static int darken_frame(void)
+{
+    frame_brush = CreateSolidBrush(FRAME_COLOUR);
+    return frame_brush && SetWindowsHookExW(WH_CALLWNDPROCRET, after_message, NULL, GetCurrentThreadId());
+}
+
 /* ---------------------------------------------------------------- variable fonts */
 
 /* {98eff3a5-b667-479a-b145-e2fa5b9fdc29}, as it lies in memory */
@@ -458,6 +514,10 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
         focus_log("Questlog's tray icon is added hidden; A2Qlinux's icon stands in for it");
     else
         focus_log("Questlog.exe has no delay-loaded Shell_NotifyIconW; its tray icon shows until it is hidden");
+    if (darken_frame())
+        focus_log("the frame around Questlog's window is drawn dark");
+    else
+        focus_log("the frame around Questlog's window stays white (error %lu)", GetLastError());
     HANDLE tray = CreateThread(NULL, 0, tray_thread, NULL, 0, NULL);
     if (tray)
         CloseHandle(tray);
