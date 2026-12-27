@@ -3,6 +3,21 @@
 What changed for players, release by release. Technical details are in
 `docs/ARCHITECTURE.md`.
 
+## [Unreleased]
+
+### Added
+- A2Qlinux can start without its terminal window: set
+  `show_terminal = false` in the settings file. Errors then come as a
+  notification and in the log. The terminal stays the default.
+
+### Changed
+- Pressing Play in Steam while Questlog is open no longer closes and reopens
+  Questlog when the Steam launch option is not set: the game now starts
+  beside it.
+- With `after_game = "close"`, only Questlog closes after the game. Other
+  programs in the game's Windows environment stay open.
+- A wrong value in the settings file is shown in the message about it.
+
 ## [0.11.1] — 2026-12-27
 
 ### Added
