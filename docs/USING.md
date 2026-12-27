@@ -34,6 +34,10 @@ seconds later (`AION 2 is running; reopening Questlog.`). With the launch
 option none of this happens, because Questlog is then started first and the
 game joins it instead of waiting for it.
 
+If another Windows program is running in the game's environment,
+A2Qlinux leaves it open. Steam may wait for that program too. Save your
+work and close it yourself if Play is still waiting after Questlog closes.
+
 Questlog cannot simply run in a Windows environment of its own to avoid
 this: it recognises the game by looking for it among the programs running
 next to it, and under Proton it only sees the programs in its own
@@ -100,7 +104,8 @@ the tray. After that, the next game joins Questlog again and nothing
 restarts.
 
 If you would rather have Questlog close for good after the game, set
-`after_game = "close"` in the settings file (next section).
+`after_game = "close"` in the settings file (next section). This closes
+only Questlog. Other programs in the same Windows environment stay open.
 
 ## Settings
 

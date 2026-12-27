@@ -1,6 +1,6 @@
 """Windows programs in AION 2's prefix, run on the game's own Proton the way Steam runs them (§5.3).
 
-Questlog and our helpers (questlog_ctl.exe, wineboot) join the game's Wine
+Questlog and our helper (questlog_ctl.exe) join the game's Wine
 session in the game's prefix, so they must run on the Proton the game runs
 on, inside the Steam Linux Runtime that Proton asks for. A2Qlinux builds that
 command itself, in the shape Steam uses for the programs it runs beside a
