@@ -1722,10 +1722,17 @@ launcher checks the set again and gives `questlog_ctl.exe` a Windows
 creation-time cutoff taken before the scan. A delayed command skips
 processes started after that cutoff.
 
-Versions through 0.11.1 used a shared `questlog.exit` and left no
-fingerprint. For migration, the old Proton command must identify that
-file and this executable in this prefix. All remaining copies must
-agree on the old bridge, executable, working directory and prefix.
+Versions through 0.11.2 used a shared `questlog.exit` and left no
+fingerprint. When A2Qlinux restarts during a game, `srt-bwrap` and `pv-adverb`
+can keep the earlier command line and bridge until the Wine session ends.
+For migration, only a running exit shell or Proton interpreter counts
+as a live launch. They must identify a single bridge for this executable
+and prefix. The exit wrapper on that bridge must also name this
+installation's `questlog.exit`. Proton loses the path, so the wrapper
+can supply it even if only the runtime still carries the shell command.
+A runtime alone cannot establish ownership.
+All remaining copies must agree on the bridge, executable, working
+directory and prefix.
 Windows paths use the drive mappings in that process's Wine prefix,
 including arguments of pending Proton commands.
 Before updating files, the launcher also checks whether a differently

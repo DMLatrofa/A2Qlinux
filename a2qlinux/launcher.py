@@ -984,8 +984,8 @@ def prefix_lock(prefix):
     return fd
 
 
-def proton_invocations():
-    """This user's runinprefix commands, including the scope, runtime and inner shell."""
+def proton_commands():
+    """This user's command lines and the position of Proton's runinprefix verb."""
     uid = str(os.getuid())
     for entry in os.scandir("/proc"):
         if not entry.name.isdigit():
@@ -999,11 +999,22 @@ def proton_invocations():
         status = _read(f"/proc/{entry.name}/status")
         if not any(line.startswith("Uid:") and line.split()[1:2] == [uid] for line in status.splitlines()):
             continue
+        yield entry.name, args, i
+
+
+def proton_invocations():
+    """Include the scope, runtime and inner shell when checking for pending commands."""
+    for pid, args, i in proton_commands():
         # Proton's interpreter no longer carries the shell's $0 in argv.
         # Its inherited marker still identifies exactly this invocation.
         marker = (args[i-2] if i >= 2 and args[i-2].endswith(".exit")
-                  else process_environment(entry.name).get("A2QLINUX_QUESTLOG_EXIT"))
-        yield entry.name, Path(args[i+1]), Path(marker) if marker else None
+                  else process_environment(pid).get("A2QLINUX_QUESTLOG_EXIT"))
+        yield pid, Path(args[i+1]), Path(marker) if marker else None
+
+
+def wraps_proton(args, i, marker):
+    shell = ["/bin/sh", "-c", '"$@"; echo $? > "$0"', str(marker)]
+    return i >= 5 and args[i-5:i-1] == shell
 
 
 def exit_wrapper(pid, marker):
@@ -1013,9 +1024,33 @@ def exit_wrapper(pid, marker):
     args = _read(f"/proc/{pid}/cmdline", 8192).split("\0")
     if "runinprefix" not in args:
         return False
-    i = args.index("runinprefix")
-    shell = ["/bin/sh", "-c", '"$@"; echo $? > "$0"', str(marker)]
-    return i >= 5 and args[i-5:i-1] == shell
+    return wraps_proton(args, args.index("runinprefix"), marker)
+
+
+def legacy_bridge(executable, prefix, marker):
+    """Require both the old exit wrapper and a live launch on the same bridge."""
+    wrapped, live = set(), set()
+    for pid, args, i in proton_commands():
+        if args[i+1] != str(executable):
+            continue
+        wrapper = wraps_proton(args, i, marker)
+        proton = i == 2 and re.fullmatch(r"python(?:3(?:\.\d+)?t?)?", Path(args[0]).name)
+        if not (wrapper or proton):
+            continue
+        env = process_environment(pid)
+        bridge = env.get("QUESTLOG_PROTON_BRIDGE", "")
+        if (_compat_prefix(env) != prefix or env.get("A2QLINUX_QUESTLOG_EXIT")
+                or not re.fullmatch(r"127\.0\.0\.1:\d{1,5}:[0-9a-f]{64}", bridge)):
+            continue
+        if wrapper:
+            wrapped.add(bridge)
+            # Only the shell itself starts with /bin/sh. A runtime can
+            # retain the entire command line long after that shell exits.
+            if i != 5:
+                continue
+        live.add(bridge)
+    if len(live) == 1 and live.issubset(wrapped):
+        return live.pop()
 
 
 class QuestlogSession:
@@ -1083,7 +1118,7 @@ class QuestlogSession:
         self.digest = digest
 
     def adopt_legacy(self, executable, pids):
-        """Under both locks, recognise the fixed exit file used through 0.11.1.
+        """Under both locks, recognise the fixed exit file used through 0.11.2.
 
         A bridge variable alone says nothing about which installation launched
         Questlog. Require the old wrapper for this exact executable and check
@@ -1091,19 +1126,9 @@ class QuestlogSession:
         """
         if not pids:
             return
-        legacy = self.path.with_name("questlog.exit")
-        bridges = set()
-        for pid, program, marker in proton_invocations():
-            if program != executable or marker != legacy:
-                continue
-            env = process_environment(pid)
-            bridge = env.get("QUESTLOG_PROTON_BRIDGE", "")
-            if (_compat_prefix(env) == self.prefix and not env.get("A2QLINUX_QUESTLOG_EXIT")
-                    and re.fullmatch(r"127\.0\.0\.1:\d{1,5}:[0-9a-f]{64}", bridge)):
-                bridges.add(bridge)
-        if len(bridges) != 1:
+        bridge = legacy_bridge(executable, self.prefix, self.path.with_name("questlog.exit"))
+        if not bridge:
             return
-        bridge = bridges.pop()
         if self.digest is not None and self.digest != self.fingerprint(bridge):
             return
         for pid in pids:
